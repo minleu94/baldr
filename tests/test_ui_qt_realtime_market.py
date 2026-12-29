@@ -79,6 +79,15 @@ class _Chart(QWidget):
         self.candles = candles
 
 
+def _wait_for_group_load(app, view) -> None:
+    import time
+    deadline = time.monotonic() + 5
+    while view._group_worker is not None and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(.01)
+    assert view._group_worker is None
+
+
 def test_watchlist_header_controls_follow_available_width(monkeypatch) -> None:
     from PySide6.QtWidgets import QBoxLayout
 
@@ -284,6 +293,8 @@ def test_quick_group_switch_discards_old_worker_and_reloads_once(monkeypatch) ->
             pass
         def deleteLater(self):
             pass
+        def isRunning(self):
+            return False
 
     class Service:
         def list_watchlists(self):
@@ -297,15 +308,18 @@ def test_quick_group_switch_discards_old_worker_and_reloads_once(monkeypatch) ->
     view = RealtimeMarketView(Service(), market_service=market, index_service=_IndexRef())
     try:
         view.show_watchlist()
-        first = workers[0]
+        assert len(workers) == 2
+        group_worker, first = workers
+        group_worker.finished.emit(group_worker.task())
+        group_worker.native_thread_finished.emit()
         view.group_combo.setCurrentIndex(view.group_combo.findData("other"))
         assert market.calls[-1] == ([], "")
-        assert len(workers) == 1
+        assert len(workers) == 2
         first.finished.emit(first.task())
         assert view._entries == []
         first.native_thread_finished.emit()
-        assert len(workers) == 2
-        second = workers[1]
+        assert len(workers) == 3
+        second = workers[2]
         second.finished.emit(second.task())
         second.native_thread_finished.emit()
         assert view._entries == [("2454", "")]
@@ -376,6 +390,7 @@ def test_group_selection_sync_is_bidirectional_without_echo(monkeypatch, tmp_pat
     try:
         watch._refresh_group_sidebar()
         live.show_watchlist()
+        _wait_for_group_load(app, live)
         deadline = time.monotonic() + 5
         while live._worker is not None and time.monotonic() < deadline:
             app.processEvents()
@@ -384,6 +399,7 @@ def test_group_selection_sync_is_bidirectional_without_echo(monkeypatch, tmp_pat
                       if watch.group_list_widget.item(i).data(Qt.ItemDataRole.UserRole) == group)
         watch.group_list_widget.setCurrentRow(target)
         assert live._group_id == group
+        _wait_for_group_load(app, live)
         live.group_combo.setCurrentIndex(live.group_combo.findData("default"))
         assert watch._active_watchlist_id == "default"
         assert events == [("watch", group), ("live", "default")]
@@ -394,6 +410,7 @@ def test_group_selection_sync_is_bidirectional_without_echo(monkeypatch, tmp_pat
             app.processEvents()
             time.sleep(.01)
         assert live._worker is None
+        _wait_for_group_load(app, live)
         live.close()
         _close(app, watch)
 
@@ -444,6 +461,7 @@ def test_realtime_view_can_add_remove_and_switch_watchlist_groups(monkeypatch) -
     changed_events: list[str] = []
     view.watchlistChanged.connect(changed_events.append)
     view.show_watchlist()
+    _wait_for_group_load(app, view)
     view._receive_watchlist(service.get_stocks("default"))
     assert view.group_combo.count() == 2
 
@@ -451,6 +469,7 @@ def test_realtime_view_can_add_remove_and_switch_watchlist_groups(monkeypatch) -
     view._add_to_watchlist()
     assert any(item["stock_code"] == "2317" for item in service.get_stocks("default"))
     assert changed_events[-1] == "default"
+    _wait_for_group_load(app, view)
 
     idx = view.group_combo.findData("g2")
     assert idx >= 0
@@ -464,6 +483,7 @@ def test_realtime_view_can_add_remove_and_switch_watchlist_groups(monkeypatch) -
     assert changed_events[-1] == "g2"
 
     view.shutdown()
+    _wait_for_group_load(app, view)
     view.close()
     app.processEvents()
 

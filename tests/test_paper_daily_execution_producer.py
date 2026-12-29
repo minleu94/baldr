@@ -3571,3 +3571,35 @@ def test_sourceless_preflight_failed_diagnostic_receipt_validates_with_candidate
         {k: v for k, v in tampered.items() if k != "content_sha256"}
     )
     assert paper_producer._validate_queue_receipt(receipt_path, tampered) == "source_file_hash_missing_or_invalid"
+
+
+def test_candidate_and_queue_record_extracted_producer_code_custody(tmp_path: Path) -> None:
+    (tmp_path / "normal").mkdir()
+    paths = _paths(tmp_path / "normal")
+    candidate = run_paper_execution_daily(
+        paths, now=EOD_REPLAY_NOW, calendar=_open_calendar(), confirm_append=False,
+    )
+    queue_result = run_paper_execution_daily_from_queue(
+        PaperExecutionPaths(
+            recommendation_json=tmp_path / "unused.json",
+            state_db=tmp_path / "state.sqlite", market_db=tmp_path / "market.sqlite",
+            output_root=tmp_path / "blocked-candidate",
+        ),
+        recommendation_root=tmp_path / "missing-queue",
+        receipt_root=tmp_path / "receipts", now=EOD_REPLAY_NOW,
+        calendar=_open_calendar(), confirm_append=False,
+    )
+    root = Path(paper_producer.__file__).resolve().parent
+    expected = {
+        "data_module/paper_execution_queue_validation.py":
+            "sha256:" + _sha256(root / "paper_execution_queue_validation.py"),
+        "data_module/paper_execution_policy.py":
+            "sha256:" + _sha256(root / "paper_execution_policy.py"),
+    }
+    for result in (candidate, queue_result):
+        assert result["producer_code_sha256"] == "sha256:" + _sha256(Path(paper_producer.__file__))
+        assert result["producer_code_dependencies"] == expected
+        saved = json.loads(Path(str(result["candidate_path"])).read_text(encoding="utf-8"))
+        assert saved["producer_code_dependencies"] == expected
+        declared = saved.pop("content_sha256")
+        assert declared == paper_producer._payload_hash(saved)

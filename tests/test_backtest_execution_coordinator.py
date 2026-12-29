@@ -1,3 +1,4 @@
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -65,7 +66,17 @@ def test_single_backtest_request_keeps_persistence_payload_contract() -> None:
         "enable_limit": True,
         "enable_volume": True,
         "max_participation": "0.05",
+        "lot_size": 1000,
     }
+
+
+
+def test_odd_lot_request_persists_and_executes_same_lot_size() -> None:
+    request = replace(_request(), lot_size=1)
+    service = MagicMock()
+    request.execute(service)
+    assert request.run_params()["lot_size"] == 1
+    assert service.run_backtest.call_args.kwargs["lot_size"] == 1
 
 
 def test_single_backtest_request_maps_market_constraint_names_to_service_contract() -> None:

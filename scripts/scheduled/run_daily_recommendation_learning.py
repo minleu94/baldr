@@ -275,20 +275,12 @@ TAIPEI = ZoneInfo("Asia/Taipei")
 _MAX_SNAPSHOT_INVOCATION_STDOUT_BYTES = 8 * 1024 * 1024
 _SNAPSHOT_INVOCATION_STDOUT_NAME = "recommendation_snapshot.stdout.bin"
 
-_HISTORICAL_REPLAY_SOURCE_BLOCKERS = frozenset(
-    {
-        "technical_publication_time_unverified",
-        "corporate_action_source_or_adjustment_unverified",
-        "observed_liquidity_cost_missing_after_cost_target_unavailable",
-        "observed_liquidity_cost_partial_after_cost_target_unavailable",
-    }
+from scripts.scheduled.recommendation_learning.training_quality import (
+    _HISTORICAL_REPLAY_SOURCE_BLOCKERS as _HISTORICAL_REPLAY_SOURCE_BLOCKERS,
+    _clean_blockers as _clean_blockers,
+    _replay_sample_count as _replay_sample_count,
+    _build_training_quality as _build_training_quality,
 )
-
-
-def _clean_blockers(value: object) -> list[str]:
-    if not isinstance(value, (list, tuple, set)):
-        return []
-    return list(dict.fromkeys(str(item) for item in value if str(item).strip()))
 
 
 def _metadata_int_or_none(value: object) -> int | None:
@@ -313,17 +305,6 @@ def _capture_dependency_failure(
     return f"live_capture_{status}:{reason}", status == "blocked"
 
 
-def _replay_sample_count(replay_result: Any) -> int:
-    value = getattr(replay_result, "sample_count", None)
-    if isinstance(value, int):
-        return value
-    samples = getattr(replay_result, "samples", ())
-    try:
-        return len(samples)
-    except TypeError:
-        return 0
-
-
 def _should_expand_historical_bootstrap(result: Any) -> bool:
     """Return true only for a causal OOF class-coverage training failure."""
 
@@ -331,122 +312,6 @@ def _should_expand_historical_bootstrap(result: Any) -> bool:
         return False
     reason = str(getattr(result, "reason", "")).lower()
     return "oof calibration" in reason or "calibration target requires two classes" in reason
-
-
-def _build_training_quality(
-    *,
-    replay_result: Any,
-    source_contract: Mapping[str, Any],
-    manifest_path: Path,
-    symbol_source: str,
-    natural_training_sample_count: int,
-    replay_selection_policy: str,
-    dependency_check: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Separate historical replay notes from prospective promotion lanes.
-
-    Historical replay is intentionally never relabeled as forward evidence.
-    The price-up lane can nevertheless become eligible for later authority
-    promotion when the immutable prospective input contract is ready.  Cost
-    and broker-actual lanes remain independent and visible blockers.
-    """
-
-    lanes_value = source_contract.get("lanes")
-    lanes = lanes_value if isinstance(lanes_value, Mapping) else {}
-    price_up_value = lanes.get("price_up_calibration")
-    price_up = price_up_value if isinstance(price_up_value, Mapping) else {}
-    after_cost_value = lanes.get("after_cost_calibration")
-    after_cost = after_cost_value if isinstance(after_cost_value, Mapping) else {}
-    actual_value = lanes.get("actual_execution")
-    actual = actual_value if isinstance(actual_value, Mapping) else {}
-
-    price_up_prospective_blockers = _clean_blockers(price_up.get("prospective_blockers"))
-    price_up_prospective_ready = (
-        price_up.get("prospective_status") == "ready"
-        and not price_up_prospective_blockers
-    )
-    historical_replay_blockers = _clean_blockers(
-        getattr(replay_result, "candidate_blockers", ())
-    )
-    # These are historical-contract explanations, not blockers for a new
-    # source-bound price-up capture.  Keep them under the explicit historical
-    # fields so they remain inspectable and cannot be mistaken for proof.
-    candidate_gate_blockers = [
-        blocker
-        for blocker in historical_replay_blockers
-        if blocker not in _HISTORICAL_REPLAY_SOURCE_BLOCKERS
-    ]
-    if not price_up_prospective_ready:
-        candidate_gate_blockers.extend(
-            ["prospective_price_up_source_not_ready", *price_up_prospective_blockers]
-        )
-    candidate_gate_blockers = list(dict.fromkeys(candidate_gate_blockers))
-
-    after_cost_blockers = _clean_blockers(
-        after_cost.get("prospective_blockers") or after_cost.get("blockers")
-    )
-    actual_execution_blockers = _clean_blockers(actual.get("blockers"))
-    lane_status = {
-        "price_up_calibration": {
-            "status": price_up.get("status"),
-            "prospective_status": price_up.get("prospective_status"),
-            "prospective_blockers": price_up_prospective_blockers,
-            "promotion_target": "price_up_calibration",
-            "promotion_source_bound": price_up_prospective_ready,
-        },
-        "after_cost_calibration": {
-            "status": after_cost.get("status"),
-            "prospective_status": after_cost.get("prospective_status"),
-            "blockers": after_cost_blockers,
-            "requires_observed_cost": after_cost.get("requires_observed_cost") is True,
-            "estimated_cost_is_not_observed": after_cost.get("estimated_cost_is_not_observed") is True,
-            "promotion_target": "after_cost_calibration",
-        },
-        "actual_execution": {
-            "status": actual.get("status"),
-            "blockers": actual_execution_blockers,
-            "requires_broker_fill_custody": actual.get("requires_broker_fill_custody") is True,
-            "promotion_target": "actual_execution",
-        },
-    }
-    replay_coverage = getattr(replay_result, "coverage", {})
-    replay_coverage = replay_coverage if isinstance(replay_coverage, Mapping) else {}
-    source_disclosures = getattr(replay_result, "source_disclosures", {})
-    source_disclosures = source_disclosures if isinstance(source_disclosures, Mapping) else {}
-    lookahead_checks = getattr(replay_result, "lookahead_checks", {})
-    lookahead_checks = lookahead_checks if isinstance(lookahead_checks, Mapping) else {}
-    return {
-        "training_data_eligible": replay_result.training_data_eligible,
-        # These two fields retain the historical-replay semantics.  A replay
-        # result is never promoted to forward evidence by setting them true.
-        "forward_evidence_eligible": replay_result.forward_evidence_eligible,
-        "formal_candidate_eligible": replay_result.formal_candidate_eligible,
-        "historical_replay_forward_evidence_eligible": replay_result.forward_evidence_eligible,
-        "historical_replay_formal_candidate_eligible": replay_result.formal_candidate_eligible,
-        "historical_replay_candidate_blockers": historical_replay_blockers,
-        "candidate_blockers": candidate_gate_blockers,
-        "prospective_source_contract_ready": price_up_prospective_ready,
-        "prospective_price_up_promotion_ready": price_up_prospective_ready,
-        "prospective_price_up_blockers": price_up_prospective_blockers,
-        "after_cost_blockers": after_cost_blockers,
-        "actual_execution_blockers": actual_execution_blockers,
-        "lane_status": lane_status,
-        "promotion_target": "price_up_calibration",
-        "replay_dataset_id": replay_result.dataset_id,
-        "replay_dataset_manifest_path": str(manifest_path),
-        "replay_dataset_hash": replay_result.dataset_hash,
-        "replay_sample_count": _replay_sample_count(replay_result),
-        "replay_decision_date_count": len(replay_result.decision_dates),
-        "replay_coverage": dict(replay_coverage),
-        "source_disclosures": source_disclosures,
-        "lookahead_checks": lookahead_checks,
-        "dependency_check": dependency_check,
-        "probability_baseline_id": NULL_BENCHMARK_BASELINE_ID,
-        "symbol_source": symbol_source,
-        "natural_training_sample_count": natural_training_sample_count,
-        "replay_selection_policy": replay_selection_policy,
-        "source_contract": dict(source_contract),
-    }
 
 
 from ml_module.recommendation_natural_outcome_service import (  # noqa: E402
@@ -2696,185 +2561,10 @@ def main(argv: list[str] | None = None) -> int:
     return 2 if capture_failure is not None else 0
 
 
-def _terminal_projection_fields(value: object, fields: tuple[str, ...]) -> dict[str, object]:
-    if not isinstance(value, Mapping):
-        raise ValueError("parent_terminal_projection_mapping_missing")
-    projected: dict[str, object] = {}
-    for field in fields:
-        item = value.get(field)
-        if item is None or type(item) in {bool, int}:
-            projected[field] = item
-        elif type(item) is str:
-            if len(item) > 1024:
-                raise ValueError("parent_terminal_projection_string_over_bound")
-            projected[field] = item
-        else:
-            raise ValueError("parent_terminal_projection_field_type_invalid")
-    return projected
-
-
-def _parent_terminal_child_projection(payload: Mapping[str, Any]) -> dict[str, object]:
-    """以明確白名單保留 Bank wrapper 的 gate 欄位，不複製診斷列資料。"""
-    run = _terminal_projection_fields(
-        payload.get("run"),
-        (
-            "run_id", "status", "reason", "receipt_path", "latest_status_path",
-            "dataset_id", "dataset_hash", "candidate_id", "candidate_root",
-            "training_lineage_manifest_hash", "training_lineage_manifest_path",
-            "training_lineage_status", "decision", "decision_reason", "idempotent_replay",
-        ),
-    )
-    dependencies_value = payload.get("dependencies")
-    dependencies = _terminal_projection_fields(
-        dependencies_value,
-        ("data_status", "outcome_status", "drift_status", "recovery_policy"),
-    )
-    if isinstance(dependencies_value, Mapping):
-        contract_value = dependencies_value.get("source_contract")
-        if isinstance(contract_value, Mapping):
-            contract = _terminal_projection_fields(
-                contract_value,
-                (
-                    "status", "reason", "decision_date", "contract_sha256", "checked_at",
-                    "availability_cutoff_at", "history_start_date", "replay_start_date", "replay_end_date",
-                ),
-            )
-            for key, fields in (
-                ("technical", (
-                    "status", "reason", "verified", "publication_time_verified",
-                    "prospective_available", "latest_receipt_source_date", "technical_input_cutoff_max",
-                )),
-                ("corporate_actions", (
-                    "status", "reason", "official_event_publication_verified", "formal_source_contract_verified",
-                )),
-            ):
-                nested_value = contract_value.get(key)
-                if isinstance(nested_value, Mapping):
-                    nested = _terminal_projection_fields(nested_value, fields)
-                    if key == "technical":
-                        feature_value = nested_value.get("prospective_feature_snapshot")
-                        if isinstance(feature_value, Mapping):
-                            nested["prospective_feature_snapshot"] = _terminal_projection_fields(
-                                feature_value,
-                                ("status", "verified", "reason", "captured_at", "rows_sha256", "content_sha256", "row_count"),
-                            )
-                    else:
-                        adjustment_value = nested_value.get("adjustment_custody")
-                        if isinstance(adjustment_value, Mapping):
-                            nested["adjustment_custody"] = _terminal_projection_fields(
-                                adjustment_value,
-                                ("status", "reason", "verified", "manifest_path", "manifest_sha256", "available_at", "row_count"),
-                            )
-                        event_value = nested_value.get("event_publication")
-                        if isinstance(event_value, Mapping):
-                            event_projection = _terminal_projection_fields(
-                                event_value,
-                                (
-                                    "status", "reason", "publication_id", "manifest_path",
-                                    "manifest_file_sha256", "manifest_hash", "canonical_events_hash",
-                                    "consumer_binding_mode", "consumer_binding_verified",
-                                    "consumer_binding_reason", "aggregate_run_id",
-                                    "invocation_stdout_artifact_path", "invocation_stdout_sha256",
-                                ),
-                            )
-                            for binding_key in ("expected_publication", "observed_publication"):
-                                binding_value = event_value.get(binding_key)
-                                if isinstance(binding_value, Mapping):
-                                    event_projection[binding_key] = _terminal_projection_fields(
-                                        binding_value,
-                                        (
-                                            "publication_id", "manifest_path", "manifest_hash",
-                                            "manifest_file_hash", "canonical_events_hash",
-                                        ),
-                                    )
-                            nested["event_publication"] = event_projection
-                    contract[key] = nested
-            lanes_value = contract_value.get("lanes")
-            if isinstance(lanes_value, Mapping):
-                lane_value = lanes_value.get("price_up_calibration")
-                if isinstance(lane_value, Mapping):
-                    lane = _terminal_projection_fields(lane_value, ("prospective_status", "status", "reason"))
-                    blockers = lane_value.get("prospective_blockers") or lane_value.get("blockers")
-                    if isinstance(blockers, list):
-                        lane["blocker_count"] = len(blockers)
-                    contract["lanes"] = {"price_up_calibration": lane}
-            dependencies["source_contract"] = contract
-        source_receipt = dependencies_value.get("source_contract_receipt")
-        if isinstance(source_receipt, Mapping):
-            dependencies["source_contract_receipt"] = _terminal_projection_fields(
-                source_receipt,
-                ("status", "reason", "contract_path", "contract_content_sha256", "contract_file_sha256", "contract_sha256", "decision_date", "checked_at", "availability_cutoff_at"),
-            )
-        diagnostics = dependencies_value.get("diagnostics")
-        if isinstance(diagnostics, list):
-            dependencies["diagnostic_count"] = len(diagnostics)
-            dependencies["source_failure_diagnostic_present"] = any(
-                "source" in str(item).lower() and "failed" in str(item).lower()
-                for item in diagnostics
-            )
-    def record(key: str, fields: tuple[str, ...]) -> dict[str, object]:
-        value = payload.get(key)
-        return _terminal_projection_fields(value, fields) if isinstance(value, Mapping) else {}
-
-    pointer_fields = (
-        "status", "reason", "candidate_id", "candidate_root", "model_path", "artifact_path",
-        "artifact_sha256", "manifest_path", "manifest_sha256", "cost_scenario_hash", "updated_at", "created_at",
-    )
-    evidence_fields = (
-        "status", "reason", "checked_at", "decision_date", "source_date", "candidate_id", "model_id",
-        "matured_count", "pending_count", "failed_count", "eligible_count", "row_count", "sample_count",
-        "report_path", "receipt_path", "evidence_path", "evidence_sha256", "source_contract_sha256", "available_at",
-    )
-    live_capture = _terminal_projection_fields(
-        payload.get("live_capture"),
-        ("status", "reason", "checked_at", "decision_date", "source_contract_hash", "candidate_id", "capture_path", "capture_id", "capture_hash", "active_model_monitor_status", "active_model_monitor_reason"),
-    )
-    top = _terminal_projection_fields(
-        payload,
-        (
-            "schema_version", "decision_date", "decision_timezone", "cost_scenario_hash",
-            "symbol_source", "run_scope", "capture_scope", "experiment_scope", "recoverable",
-            "formal_order_allowed", "shadow_only", "error", "decision", "decision_reason",
-            "source_policy", "formal_pit", "promotion_eligible", "formal_run_status",
-            "formal_training_performed", "gross_return_no_cost", "research_receipt_path",
-            "research_receipt_sha256",
-        ),
-    )
-    projection: dict[str, object] = {
-        **top,
-        "run": run,
-        "dependencies": dependencies,
-        "live_capture": live_capture,
-        "active_pointer": record("active_pointer", pointer_fields),
-        "challenger": record("challenger", pointer_fields),
-        "natural_evidence": record("natural_evidence", evidence_fields),
-        "active_model_natural_evidence": record("active_model_natural_evidence", evidence_fields),
-        "after_close_research_entry": (
-            _terminal_projection_fields(
-                payload.get("after_close_research_entry"),
-                (
-                    "status", "reason", "source_policy", "formal_pit",
-                    "promotion_eligible", "gross_return_no_cost",
-                    "decision_cutoff_at", "source_availability_cutoff_at",
-                ),
-            )
-            if isinstance(payload.get("after_close_research_entry"), Mapping)
-            else {}
-        ),
-        "terminal_projection": {"schema_version": "banktaiwan-child-projection.v1"},
-    }
-    required = ("run_id", "status", "receipt_path")
-    if any(not run.get(key) for key in required) or not payload.get("decision_date") or not payload.get("cost_scenario_hash"):
-        raise ValueError("parent_terminal_projection_identity_missing")
-    if type(payload.get("formal_order_allowed")) is not bool or type(payload.get("shadow_only")) is not bool:
-        raise ValueError("parent_terminal_projection_lane_flags_missing")
-    if (
-        type(live_capture.get("status")) is not str
-        or not live_capture.get("status")
-        or any(type(dependencies.get(field)) is not str for field in ("data_status", "outcome_status", "drift_status"))
-    ):
-        raise ValueError("parent_terminal_projection_gate_fields_missing")
-    return projection
+from scripts.scheduled.recommendation_learning.terminal_projection import (
+    _terminal_projection_fields as _terminal_projection_fields,
+    _parent_terminal_child_projection as _parent_terminal_child_projection,
+)
 
 
 def _write_parent_terminal_control_receipt(
@@ -2947,162 +2637,44 @@ def _build_runner(
 
 
 def _resolve_current_observed_learning_dates(
-    *,
-    decision_date: date,
-    observed_at: datetime,
-    source_db: Path,
-    calendar_cache_path: Path,
-    temporary_closure_path: Path | None,
+    *, decision_date: date, observed_at: datetime, source_db: Path,
+    calendar_cache_path: Path, temporary_closure_path: Path | None,
     source_policy: str | None = None,
 ) -> tuple[str, str, Mapping[str, Any] | None]:
-    """Resolve the G6 source cycle separately from the prior feature session."""
-
-    source_cycle_date = expected_current_observed_source_date(
-        decision_date=decision_date,
-        observed_at=observed_at,
-        source_db=source_db,
-        calendar_cache_path=calendar_cache_path,
-        temporary_closure_path=temporary_closure_path,
-        source_policy=source_policy,
+    from scripts.scheduled.recommendation_learning.current_observed_scope import _resolve_current_observed_learning_dates as resolve
+    return resolve(
+        decision_date=decision_date, observed_at=observed_at, source_db=source_db,
+        calendar_cache_path=calendar_cache_path, temporary_closure_path=temporary_closure_path,
+        source_policy=source_policy, expected_current_observed_source_date=expected_current_observed_source_date,
+        OfficialTradingCalendar=OfficialTradingCalendar, CalendarObservationClock=CalendarObservationClock,
     )
-    if date.fromisoformat(source_cycle_date) > decision_date:
-        raise ValueError("current-observed raw source date is after the decision date")
-
-    calendar = OfficialTradingCalendar(
-        db_path=source_db,
-        calendar_cache_path=calendar_cache_path,
-        temporary_closure_path=temporary_closure_path,
-    )
-    feature_session = calendar.get_recent_official_trading_days(
-        decision_date - timedelta(days=1),
-        1,
-        include_reference=True,
-        allow_online_probe=False,
-        observation_clock=CalendarObservationClock.historical_as_of(observed_at),
-    )[-1]
-    feature_as_of = str(feature_session["date_str"])
-    if date.fromisoformat(feature_as_of) >= decision_date:
-        raise ValueError("current-observed feature date is not strictly before decision date")
-
-    decision_session = calendar.get_recent_official_trading_days(
-        decision_date,
-        1,
-        include_reference=True,
-        allow_online_probe=False,
-        observation_clock=CalendarObservationClock.historical_as_of(observed_at),
-    )[-1]
-    decision_session_evidence: Mapping[str, Any] | None = None
-    if (
-        source_cycle_date == decision_date.isoformat()
-        and str(decision_session.get("date_str") or "") == decision_date.isoformat()
-    ):
-        evidence = decision_session.get("evidence")
-        if isinstance(evidence, Mapping):
-            decision_session_evidence = evidence
-    return source_cycle_date, feature_as_of, decision_session_evidence
 
 
 def _current_observed_raw_cycle_discovery_problem(
-    payload: Mapping[str, Any],
-    *,
-    canonical_output_root: Path,
-    expected_source_date: str,
-    expected_raw_run_id: str | None = None,
-    expected_cycle_terminal_path: Path | None = None,
+    payload: Mapping[str, Any], *, canonical_output_root: Path, expected_source_date: str,
+    expected_raw_run_id: str | None = None, expected_cycle_terminal_path: Path | None = None,
     expected_cycle_terminal_sha256: str | None = None,
 ) -> str | None:
-    """Validate a blocked formal raw run with an independently completed G6 child."""
-
-    output_root = canonical_output_root.resolve()
-    if (
-        payload.get("schema_version") != "ml-raw-pit-refresh-status.v1"
-        or not _current_observed_raw_status_is_eligible(payload)
-        or str(payload.get("output_root") or "") != str(output_root)
-    ):
-        return "canonical_raw_status_schema_status_or_root_mismatch"
-    raw_run_id = payload.get("run_id")
-    child = payload.get("current_stock_research_cycle")
-    if not isinstance(raw_run_id, str) or not raw_run_id.strip() or not isinstance(child, Mapping):
-        return "canonical_raw_status_has_no_exact_current_stock_cycle"
-    supplied_identity = (
-        expected_raw_run_id,
-        expected_cycle_terminal_path,
-        expected_cycle_terminal_sha256,
+    from scripts.scheduled.recommendation_learning.current_observed_scope import _current_observed_raw_cycle_discovery_problem as validate
+    return validate(
+        payload, canonical_output_root=canonical_output_root, expected_source_date=expected_source_date,
+        expected_raw_run_id=expected_raw_run_id, expected_cycle_terminal_path=expected_cycle_terminal_path,
+        expected_cycle_terminal_sha256=expected_cycle_terminal_sha256,
+        _current_observed_raw_status_is_eligible=_current_observed_raw_status_is_eligible,
+        _is_sha256_digest=_is_sha256_digest,
     )
-    supplied_count = sum(item is not None for item in supplied_identity)
-    if supplied_count not in {0, 3}:
-        return "expected_current_stock_cycle_identity_is_incomplete"
-    if supplied_count == 3:
-        assert expected_raw_run_id is not None
-        assert expected_cycle_terminal_path is not None
-        assert expected_cycle_terminal_sha256 is not None
-        if raw_run_id != expected_raw_run_id:
-            return "canonical_raw_status_run_differs_from_expected_run"
-        reported_terminal = child.get("terminal_receipt_path")
-        reported_sha256 = child.get("terminal_receipt_sha256")
-        if (
-            not isinstance(reported_terminal, str)
-            or not reported_terminal.strip()
-            or not isinstance(reported_sha256, str)
-            or not _is_sha256_digest(reported_sha256)
-            or not _is_sha256_digest(expected_cycle_terminal_sha256)
-        ):
-            return "expected_current_stock_cycle_terminal_pin_is_invalid"
-        try:
-            reported_path = Path(reported_terminal).expanduser().resolve(strict=True)
-            expected_path = expected_cycle_terminal_path.expanduser().resolve(strict=True)
-        except (OSError, RuntimeError, TypeError, ValueError):
-            return "expected_current_stock_cycle_terminal_path_is_unreadable"
-        if reported_path != expected_path:
-            return "canonical_raw_status_terminal_path_differs_from_expected_terminal"
-        if reported_sha256 != expected_cycle_terminal_sha256:
-            return "canonical_raw_status_terminal_sha_differs_from_expected_terminal"
-    child_status = str(child.get("status") or "")
-    if (
-        child_status not in {"completed", "skipped_same_inputs"}
-        or child.get("raw_run_id") != raw_run_id
-        or child.get("source_date") != expected_source_date
-        or payload.get("latest_core_date") != expected_source_date
-        or payload.get("source_date") not in (None, expected_source_date)
-    ):
-        return "current_stock_cycle_is_not_the_expected_successful_or_verified_reuse_raw_run"
-    return None
 
 
 def _partition_current_observed_learning_scope(
-    symbols: tuple[str, ...],
-    *,
-    snapshot_cohort: Mapping[str, Any] | None,
+    symbols: tuple[str, ...], *, snapshot_cohort: Mapping[str, Any] | None,
     snapshot_source_binding: Mapping[str, Any] | None,
 ) -> tuple[tuple[str, ...], ...]:
-    """Partition a bounded scope and require exact saved cohort identity above 16."""
-
-    partitions = partition_current_observed_symbols(symbols)
-    ordered_symbols = tuple(symbol for batch in partitions for symbol in batch)
-    if ordered_symbols != symbols:
-        raise ValueError("current-observed symbols must be sorted and unique")
-    if len(symbols) <= 16:
-        return partitions
-    if not isinstance(snapshot_cohort, Mapping) or not isinstance(snapshot_source_binding, Mapping):
-        raise ValueError("17..50 symbols require a verified scheduled snapshot cohort")
-    cohort_symbols = snapshot_cohort.get("eligible_symbols")
-    cohort_hash = snapshot_cohort.get("cohort_hash")
-    source_root = snapshot_source_binding.get("snapshot_output_root")
-    if (
-        snapshot_cohort.get("schema_version") != "scheduled-recommendation-snapshot-cohort.v1"
-        or cohort_symbols != list(symbols)
-        or snapshot_cohort.get("eligible_count") != len(symbols)
-        or type(cohort_hash) is not str
-        or not _is_sha256_text(cohort_hash)
-        or snapshot_source_binding.get("cohort_hash") != cohort_hash
-    ):
-        raise ValueError("verified scheduled snapshot cohort does not match the full symbol scope")
-    if type(source_root) is not str or not source_root.strip():
-        raise ValueError("verified snapshot binding lacks its exact artifact output root")
-    root_path = Path(source_root)
-    if not root_path.is_absolute() or str(root_path.resolve()) != source_root:
-        raise ValueError("verified snapshot artifact root is not a canonical absolute path")
-    return partitions
+    from scripts.scheduled.recommendation_learning.current_observed_scope import _partition_current_observed_learning_scope as partition
+    return partition(
+        symbols, snapshot_cohort=snapshot_cohort, snapshot_source_binding=snapshot_source_binding,
+        partition_current_observed_symbols=partition_current_observed_symbols,
+        _is_sha256_text=_is_sha256_text,
+    )
 
 
 def _current_observed_feature_snapshot_for_learning(
@@ -3122,564 +2694,63 @@ def _current_observed_feature_snapshot_for_learning(
     snapshot_source_binding: Mapping[str, Any] | None = None,
     source_policy: str | None = None,
 ) -> dict[str, Any]:
-    """Build a current-only feature snapshot from one exact successful G6 cycle.
-
-    This lane is a dated research observation. It never upgrades historical PIT
-    or formal-training eligibility. Its feature date is strictly before the
-    decision date; the exact G6 raw-cycle date follows the shared publication
-    cutoff and is resolved separately.
-    """
-
-    def pending(reason: str, **details: Any) -> dict[str, Any]:
-        return {
-            "schema_version": "recommendation-current-observed-feature-snapshot.v1",
-            "status": "pending",
-            "verified": False,
-            "reason": reason,
-            "historical_pit_eligible": False,
-            "formal_training_allowed": False,
-            "research_only": True,
-            **details,
-        }
-
-    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
-        return pending("current_observation_clock_not_timezone_aware")
-    if (
-        not isinstance(expected_raw_run_id, str)
-        or not expected_raw_run_id.strip()
-        or expected_cycle_terminal_path is None
-        or not isinstance(expected_cycle_terminal_sha256, str)
-        or not _is_sha256_digest(expected_cycle_terminal_sha256)
-    ):
-        return pending("current_stock_cycle_exact_waited_identity_missing")
-    observed_utc = observed_at.astimezone(timezone.utc)
-    if observed_utc > datetime.now(timezone.utc):
-        return pending("current_observation_clock_is_future")
-    if observed_at.astimezone(TAIPEI).date() != decision_date:
-        return pending("current_observation_date_differs_from_decision_date")
-    try:
-        research_policy_fields(source_policy)
-        if source_policy == RESEARCH_POST_CLOSE_POLICY:
-            require_research_after_cutoff(observed_at, decision_date)
-    except (TypeError, ValueError):
-        return pending("research_post_close_2100_t1_cutoff_not_reached")
-    raw_symbols = tuple(str(item).strip() for item in symbols if str(item).strip())
-    normalized_symbols = tuple(sorted(set(raw_symbols)))
-    if len(raw_symbols) != len(normalized_symbols):
-        return pending("current_observed_symbol_scope_contains_duplicates")
-    try:
-        symbol_batches = _partition_current_observed_learning_scope(
-            normalized_symbols,
-            snapshot_cohort=snapshot_cohort,
-            snapshot_source_binding=snapshot_source_binding,
-        )
-    except (TypeError, ValueError) as exc:
-        return pending(
-            "current_observed_symbol_scope_or_snapshot_binding_invalid",
-            requested_symbol_count=len(normalized_symbols),
-            error_type=type(exc).__name__,
-            diagnostic=str(exc),
-        )
-
-    calendar_path, closure_path = _natural_maturity_calendar_paths(
-        calendar_cache_path=calendar_cache_path,
-        temporary_closure_path=temporary_closure_path,
+    from scripts.scheduled.recommendation_learning.current_observed_snapshot import (
+        CurrentObservedSnapshotPorts, _current_observed_feature_snapshot_for_learning as build_snapshot,
     )
-    try:
-        source_cycle_date, expected_feature_as_of, decision_session_evidence = (
-            _resolve_current_observed_learning_dates(
-                decision_date=decision_date,
-                observed_at=observed_at,
-                source_db=Path(getattr(config, "db_file")),
-                calendar_cache_path=calendar_path,
-                temporary_closure_path=closure_path,
-                source_policy=source_policy,
-            )
-        )
-    except (IndexError, OSError, RuntimeError, TypeError, ValueError) as exc:
-        return pending(
-            "official_calendar_could_not_resolve_current_and_prior_sessions",
-            error_type=type(exc).__name__,
-        )
-
-    output_root = canonical_output_root.resolve()
-    status_path = output_root / "scheduled" / "ml_raw_pit_refresh" / "latest_status.json"
-    try:
-        status_bytes = _read_regular_file_no_follow(
-            status_path,
-            output_root,
-            max_bytes=8 * 1024 * 1024,
-        )
-        status_payload = json.loads(status_bytes.decode("utf-8"))
-    except (OSError, RuntimeError, UnicodeError, ValueError, json.JSONDecodeError) as exc:
-        return pending(
-            "canonical_raw_status_missing_or_unreadable",
-            status_path=str(status_path),
-            error_type=type(exc).__name__,
-        )
-    if not isinstance(status_payload, Mapping):
-        return pending("canonical_raw_status_root_is_not_an_object", status_path=str(status_path))
-    status_sha256 = "sha256:" + hashlib.sha256(status_bytes).hexdigest()
-    discovery_problem = _current_observed_raw_cycle_discovery_problem(
-        status_payload,
-        canonical_output_root=output_root,
-        expected_source_date=source_cycle_date,
+    return build_snapshot(
+        canonical_output_root=canonical_output_root,
+        config=config,
+        decision_date=decision_date,
+        history_start_date=history_start_date,
+        symbols=symbols,
+        observed_at=observed_at,
         expected_raw_run_id=expected_raw_run_id,
         expected_cycle_terminal_path=expected_cycle_terminal_path,
         expected_cycle_terminal_sha256=expected_cycle_terminal_sha256,
+        calendar_cache_path=calendar_cache_path,
+        temporary_closure_path=temporary_closure_path,
+        snapshot_cohort=snapshot_cohort,
+        snapshot_source_binding=snapshot_source_binding,
+        source_policy=source_policy,
+        ports=CurrentObservedSnapshotPorts(
+            datetime=datetime,
+            CORE_LONG_HISTORY_FEATURE_REGISTRY=CORE_LONG_HISTORY_FEATURE_REGISTRY,
+            HistoricalFeatureBuilder=HistoricalFeatureBuilder,
+            MLHistoricalSnapshotProvider=MLHistoricalSnapshotProvider,
+            RESEARCH_POST_CLOSE_POLICY=RESEARCH_POST_CLOSE_POLICY,
+            ROOT=ROOT,
+            TAIPEI=TAIPEI,
+            _current_observed_feature_child_snapshot=_current_observed_feature_child_snapshot,
+            _current_observed_raw_cycle_discovery_problem=_current_observed_raw_cycle_discovery_problem,
+            _is_sha256_digest=_is_sha256_digest,
+            _is_sha256_text=_is_sha256_text,
+            _natural_maturity_calendar_paths=_natural_maturity_calendar_paths,
+            _normalized_sha256_hex=_normalized_sha256_hex,
+            _partition_current_observed_learning_scope=_partition_current_observed_learning_scope,
+            _read_current_observed_entry_prices=_read_current_observed_entry_prices,
+            _read_regular_file_no_follow=_read_regular_file_no_follow,
+            _resolve_current_observed_learning_dates=_resolve_current_observed_learning_dates,
+            _slice_current_observed_entry_observation=_slice_current_observed_entry_observation,
+            _source_contract_hash_payload=_source_contract_hash_payload,
+            classify_current_observed_raw_status=classify_current_observed_raw_status,
+            compose_current_observed_feature_snapshot_v2=compose_current_observed_feature_snapshot_v2,
+            current_stock_research_capacity_passed=current_stock_research_capacity_passed,
+            get_ml_research_root=get_ml_research_root,
+            load_current_observed_context_from_pinned_snapshot=load_current_observed_context_from_pinned_snapshot,
+            require_research_after_cutoff=require_research_after_cutoff,
+            research_policy_fields=research_policy_fields,
+            resolve_ml_research_output_path=resolve_ml_research_output_path,
+            validate_research_terminal_binding=validate_research_terminal_binding,
+            verify_current_observed_cycle_reuse=verify_current_observed_cycle_reuse,
+            verify_current_observed_feature_snapshot_v2=verify_current_observed_feature_snapshot_v2,
+            verify_saved_scheduled_snapshot_source_binding=verify_saved_scheduled_snapshot_source_binding,
+        ),
     )
-    if discovery_problem is not None:
-        return pending(
-            discovery_problem,
-            status_path=str(status_path),
-            discovery_status_sha256=status_sha256,
-        )
-    raw_run_id = status_payload.get("run_id")
-    child = status_payload.get("current_stock_research_cycle")
-    assert isinstance(raw_run_id, str) and isinstance(child, Mapping)
-    child_status = str(child.get("status") or "")
-    capacity_block_exception = (
-        classify_current_observed_raw_status(status_payload) == "blocked_insufficient_storage"
-    )
-    formal_output_root = status_payload.get("output_root")
-    if capacity_block_exception and (
-        not isinstance(formal_output_root, str) or not formal_output_root.strip()
-    ):
-        return pending("formal_capacity_exception_output_root_missing")
-
-    discovery_terminal_path_value = child.get("terminal_receipt_path")
-    discovery_terminal_sha256 = child.get("terminal_receipt_sha256")
-    if not isinstance(discovery_terminal_path_value, str) or not discovery_terminal_path_value:
-        return pending("current_stock_cycle_terminal_path_missing")
-    if not _is_sha256_text(discovery_terminal_sha256):
-        return pending("current_stock_cycle_terminal_sha256_invalid")
-    try:
-        discovery_terminal_path = resolve_ml_research_output_path(
-            Path(discovery_terminal_path_value),
-            repository_root=ROOT,
-            access="read",
-        )
-        accepted_research_roots = (
-            get_ml_research_root(repository_root=ROOT),
-            resolve_ml_research_output_path(
-                ROOT / "output" / "ml_research",
-                repository_root=ROOT,
-                access="read",
-            ),
-        )
-        research_root = next(
-            root
-            for root in accepted_research_roots
-            if discovery_terminal_path.is_relative_to(root)
-        )
-        discovery_terminal_bytes = _read_regular_file_no_follow(
-            discovery_terminal_path,
-            research_root,
-            max_bytes=8 * 1024 * 1024,
-        )
-        actual_discovery_terminal_sha256 = "sha256:" + hashlib.sha256(discovery_terminal_bytes).hexdigest()
-        discovery_terminal_payload = json.loads(discovery_terminal_bytes.decode("utf-8"))
-    except (OSError, RuntimeError, TypeError, UnicodeError, ValueError, json.JSONDecodeError) as exc:
-        return pending(
-            "current_stock_cycle_discovery_terminal_missing_or_unverifiable",
-            terminal_path=discovery_terminal_path_value,
-            error_type=type(exc).__name__,
-        )
-    if (
-        actual_discovery_terminal_sha256 != discovery_terminal_sha256
-        or not isinstance(discovery_terminal_payload, Mapping)
-        or discovery_terminal_payload.get("schema_version") != "current-stock-research-cycle-terminal.v1"
-        or discovery_terminal_payload.get("status") != child_status
-        or discovery_terminal_payload.get("raw_run_id") != raw_run_id
-        or discovery_terminal_payload.get("cycle_id") != raw_run_id
-        or discovery_terminal_payload.get("source_date") != source_cycle_date
-    ):
-        return pending(
-            "current_stock_cycle_discovery_terminal_identity_or_hash_mismatch",
-            terminal_path=str(discovery_terminal_path),
-            expected_terminal_sha256=discovery_terminal_sha256,
-            actual_terminal_sha256=actual_discovery_terminal_sha256,
-        )
-
-    reuse_source_identity: Mapping[str, Any] | None = None
-    terminal_research_root: Path | None = None
-    if child_status == "skipped_same_inputs":
-        try:
-            reuse_source_identity = verify_current_observed_cycle_reuse(
-                reuse_terminal_path=discovery_terminal_path,
-                reuse_terminal_sha256=str(discovery_terminal_sha256),
-                expected_raw_run_id=str(raw_run_id),
-                expected_source_date=source_cycle_date,
-                require_original_capacity=capacity_block_exception,
-                formal_output_root=(formal_output_root if capacity_block_exception else None),
-            )
-            terminal_path = Path(str(reuse_source_identity["original_terminal_path"]))
-            terminal_sha256 = str(reuse_source_identity["original_terminal_sha256"])
-            original_research_root = next(
-                (
-                    root
-                    for root in accepted_research_roots
-                    if terminal_path.is_relative_to(root)
-                ),
-                None,
-            )
-            if original_research_root is None:
-                raise ValueError("verified original terminal is outside approved research roots")
-            terminal_research_root = original_research_root
-            terminal_bytes = _read_regular_file_no_follow(
-                terminal_path,
-                original_research_root,
-                max_bytes=8 * 1024 * 1024,
-            )
-            actual_terminal_sha256 = "sha256:" + hashlib.sha256(terminal_bytes).hexdigest()
-            terminal_payload = json.loads(terminal_bytes.decode("utf-8"))
-            if (
-                actual_terminal_sha256 != terminal_sha256
-                or not isinstance(terminal_payload, Mapping)
-                or terminal_payload.get("status") != "completed"
-            ):
-                raise ValueError("verified reuse did not resolve to its exact completed source cycle")
-        except (OSError, RuntimeError, TypeError, UnicodeError, ValueError, json.JSONDecodeError) as exc:
-            return pending(
-                "current_stock_cycle_reuse_chain_revalidation_failed",
-                error_type=type(exc).__name__,
-            )
-    else:
-        terminal_path = discovery_terminal_path
-        terminal_research_root = research_root
-        terminal_sha256 = str(discovery_terminal_sha256)
-        actual_terminal_sha256 = actual_discovery_terminal_sha256
-        terminal_bytes = discovery_terminal_bytes
-        terminal_payload = discovery_terminal_payload
-
-    if terminal_research_root is None:
-        return pending("current_stock_cycle_terminal_has_no_approved_research_root")
-
-    if capacity_block_exception and child_status == "completed":
-        if not current_stock_research_capacity_passed(
-            terminal_payload,
-            expected_raw_run_id=raw_run_id,
-            expected_source_date=source_cycle_date,
-            formal_output_root=str(formal_output_root),
-            expected_research_root=terminal_research_root,
-        ):
-            return pending("current_stock_cycle_capacity_proof_invalid_under_formal_block")
-
-    if (
-        terminal_payload.get("status") != "completed"
-        or terminal_payload.get("source_date") != source_cycle_date
-        or terminal_payload.get("raw_run_id") != terminal_payload.get("cycle_id")
-        or (
-            reuse_source_identity is None
-            and terminal_payload.get("raw_run_id") != raw_run_id
-        )
-        or (
-            reuse_source_identity is not None
-            and (
-                terminal_payload.get("raw_run_id") != reuse_source_identity.get("original_raw_run_id")
-                or terminal_payload.get("cycle_id") != reuse_source_identity.get("original_cycle_id")
-            )
-        )
-    ):
-        return pending("current_stock_cycle_source_terminal_identity_mismatch")
-
-    pins = terminal_payload.get("same_run_pins")
-    if not isinstance(pins, Mapping):
-        return pending("current_stock_cycle_terminal_exact_snapshot_pins_missing")
-    source_cycle_id = str(terminal_payload.get("cycle_id") or "")
-    source_raw_run_id = str(terminal_payload.get("raw_run_id") or "")
-    if not source_cycle_id or not source_raw_run_id:
-        return pending("current_stock_cycle_source_terminal_run_identity_missing")
-    if source_policy == RESEARCH_POST_CLOSE_POLICY:
-        try:
-            validate_research_terminal_binding(
-                terminal_payload,
-                raw_run_id=source_raw_run_id,
-                source_date=source_cycle_date,
-                decision_date=decision_date,
-            )
-        except (TypeError, ValueError):
-            return pending("current_stock_cycle_terminal_research_policy_or_custody_invalid")
-    required_pin_fields = (
-        "snapshot_database_path",
-        "snapshot_database_sha256",
-        "snapshot_receipt_path",
-        "snapshot_receipt_sha256",
-        "source_context_envelope_path",
-        "source_context_envelope_sha256",
-        "snapshot_completed_at",
-        "revision_dependencies_verified_at",
-        "current_restated_training_as_of",
-    )
-    if any(pins.get(field) in (None, "") for field in required_pin_fields):
-        return pending("current_stock_cycle_terminal_exact_snapshot_pins_incomplete")
-    context_snapshot_pins = {
-        "cycle_id": source_cycle_id,
-        "raw_run_id": source_raw_run_id,
-        "cycle_source_date": source_cycle_date,
-        "cycle_terminal_path": str(terminal_path),
-        "cycle_terminal_sha256": terminal_sha256,
-        **dict(pins),
-        "observed_at": observed_at.isoformat(),
-    }
-    try:
-        context = load_current_observed_context_from_pinned_snapshot(context_snapshot_pins)
-    except (OSError, RuntimeError, TypeError, ValueError) as exc:
-        return pending(
-            "current_stock_cycle_source_context_revalidation_failed",
-            error_type=type(exc).__name__,
-        )
-    context_database_sha = _normalized_sha256_hex(context.snapshot_database_sha256)
-    terminal_database_sha = _normalized_sha256_hex(pins.get("snapshot_database_sha256"))
-    context_receipt_sha = _normalized_sha256_hex(context.snapshot_receipt_sha256)
-    terminal_receipt_sha = _normalized_sha256_hex(pins.get("snapshot_receipt_sha256"))
-    context_envelope_sha = _normalized_sha256_hex(pins.get("source_context_envelope_sha256"))
-    if any(
-        digest is None
-        for digest in (
-            context_database_sha,
-            terminal_database_sha,
-            context_receipt_sha,
-            terminal_receipt_sha,
-            context_envelope_sha,
-        )
-    ):
-        return pending("current_stock_cycle_terminal_snapshot_hash_invalid")
-    try:
-        snapshot_completed_at = datetime.fromisoformat(
-            str(pins["snapshot_completed_at"]).replace("Z", "+00:00")
-        ).astimezone(timezone.utc)
-        terminal_training_as_of = datetime.fromisoformat(
-            str(pins["current_restated_training_as_of"]).replace("Z", "+00:00")
-        ).astimezone(timezone.utc)
-        terminal_revision_verified_at = datetime.fromisoformat(
-            str(pins["revision_dependencies_verified_at"]).replace("Z", "+00:00")
-        ).astimezone(timezone.utc)
-    except (TypeError, ValueError, OverflowError):
-        return pending("current_stock_cycle_terminal_clock_pin_invalid")
-    if (
-        Path(str(context.snapshot_database_path)).resolve()
-        != Path(str(pins["snapshot_database_path"])).resolve()
-        or context_database_sha != terminal_database_sha
-        or Path(str(context.snapshot_receipt_path)).resolve()
-        != Path(str(pins["snapshot_receipt_path"])).resolve()
-        or context_receipt_sha != terminal_receipt_sha
-        or context.training_as_of.astimezone(timezone.utc) != terminal_training_as_of
-        or context.revision_dependencies_verified_at.astimezone(timezone.utc)
-        != terminal_revision_verified_at
-        or terminal_revision_verified_at < snapshot_completed_at
-        or terminal_training_as_of < terminal_revision_verified_at
-        or terminal_training_as_of < snapshot_completed_at
-    ):
-        return pending("current_stock_cycle_source_context_pins_conflict_with_terminal")
-    if (
-        observed_utc < context.training_as_of.astimezone(timezone.utc)
-        or observed_utc < snapshot_completed_at
-    ):
-        return pending("current_observation_predates_verified_snapshot_freeze")
-
-    snapshot_database = Path(str(context.snapshot_database_path)).resolve(strict=True)
-    child_snapshots: list[dict[str, Any]] = []
-    try:
-        provider = MLHistoricalSnapshotProvider(snapshot_database)
-        feature_builder = HistoricalFeatureBuilder(CORE_LONG_HISTORY_FEATURE_REGISTRY)
-        for batch_index, batch_symbols in enumerate(symbol_batches):
-            raw_snapshot = provider.load_current_observed(
-                decision_date=decision_date.isoformat(),
-                history_start_date=history_start_date,
-                symbols=batch_symbols,
-                source_context=context,
-                local_current_observed_at=observed_at,
-                expected_feature_as_of_date=expected_feature_as_of,
-                cycle_id=source_cycle_id,
-                cycle_terminal_path=terminal_path,
-                cycle_terminal_sha256=terminal_sha256,
-                source_context_envelope_path=str(pins["source_context_envelope_path"]),
-                source_context_envelope_sha256="sha256:" + str(context_envelope_sha),
-            )
-            feature_rows = feature_builder.compute_current_observed(
-                raw_snapshot,
-                industry_index_name_by_symbol={},
-            )
-            rows = [
-                {
-                    "symbol": row.symbol,
-                    "decision_date": row.decision_date,
-                    "feature_as_of_date": row.feature_as_of_date,
-                    "feature_available_date": decision_date.isoformat(),
-                    "local_current_observed_at": row.local_current_observed_at.isoformat(),
-                    "feature_registry_id": row.feature_registry_id,
-                    "feature_registry_hash": row.feature_registry_hash,
-                    "feature_schema_hash": row.feature_schema_hash,
-                    "feature_ids": list(row.feature_ids),
-                    "feature_values": [value for _, value in row.values],
-                    "missing_feature_ids": list(row.missing_feature_ids),
-                    "source_row_sha256_by_table": [
-                        list(item) for item in row.source_row_sha256_by_table
-                    ],
-                    "row_sha256": row.row_sha256,
-                    "historical_pit_eligible": False,
-                    "formal_training_allowed": False,
-                }
-                for row in feature_rows
-            ]
-            if tuple(str(row["symbol"]) for row in rows) != batch_symbols:
-                return pending(
-                    "current_observed_feature_symbol_coverage_mismatch",
-                    batch_ordinal=batch_index,
-                    expected_symbols=list(batch_symbols),
-                    observed_symbols=[str(row["symbol"]) for row in rows],
-                )
-            child = _current_observed_feature_child_snapshot(
-                rows=rows,
-                source_rows_sha256_by_table=raw_snapshot.source_rows_sha256_by_table,
-                batch_symbols=batch_symbols,
-                decision_date=decision_date,
-                expected_feature_as_of=expected_feature_as_of,
-                history_start_date=history_start_date,
-                observed_at=observed_at,
-                source_cycle_date=source_cycle_date,
-                source_cycle_id=source_cycle_id,
-                source_raw_run_id=source_raw_run_id,
-                discovery_raw_run_id=str(raw_run_id),
-                discovery_terminal_path=discovery_terminal_path,
-                discovery_terminal_sha256=str(discovery_terminal_sha256),
-                child_status=child_status,
-                reuse_source_identity=reuse_source_identity,
-                status_path=status_path,
-                status_sha256=status_sha256,
-                status_bytes=status_bytes,
-                terminal_path=terminal_path,
-                terminal_sha256=terminal_sha256,
-                snapshot_database=snapshot_database,
-                context=context,
-                pins=pins,
-                feature_builder=feature_builder,
-            )
-            child_snapshots.append(child)
-    except (OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
-        return pending(
-            "current_observed_snapshot_or_feature_build_failed",
-            error_type=type(exc).__name__,
-            expected_feature_as_of_date=expected_feature_as_of,
-            cycle_source_date=source_cycle_date,
-            failed_batch_ordinal=len(child_snapshots),
-            failed_batch_symbols=list(symbol_batches[len(child_snapshots)]),
-            completed_batch_count=len(child_snapshots),
-        )
-    source_pins = {
-            "cycle_id": source_cycle_id,
-            "raw_run_id": source_raw_run_id,
-            "cycle_terminal_path": str(terminal_path),
-            "cycle_terminal_sha256": str(terminal_sha256),
-            "snapshot_database_path": str(snapshot_database),
-            "snapshot_database_sha256": str(context.snapshot_database_sha256),
-            "snapshot_receipt_path": str(context.snapshot_receipt_path),
-            "snapshot_receipt_sha256": str(context.snapshot_receipt_sha256),
-            "source_context_envelope_path": str(pins["source_context_envelope_path"]),
-            "source_context_envelope_sha256": "sha256:" + str(context_envelope_sha),
-            "local_observed_at": str(pins["snapshot_completed_at"]),
-        }
-    full_entry_observation: dict[str, Any]
-    if source_policy == RESEARCH_POST_CLOSE_POLICY:
-        full_entry_observation = {
-            "schema_version": "recommendation-current-observed-entry-observation.v1",
-            "status": "pending",
-            "reason": "same_day_close_entry_forbidden_use_next_session_open",
-            "decision_date": decision_date.isoformat(),
-            "cycle_source_date": source_cycle_date,
-            "source_database_path": str(snapshot_database.resolve()),
-            "source_database_sha256": str(context.snapshot_database_sha256),
-            "local_observed_at": source_pins["local_observed_at"],
-            "source_available_at": None,
-            "historical_pit_eligible": False,
-            "formal_training_allowed": False,
-            "current_restated": True,
-            "research_only": True,
-            "missing_symbols": list(normalized_symbols),
-            "entry_price_pin_by_symbol": {},
-            "benchmark_entry_price_pin": None,
-        }
-    else:
-        full_entry_observation = _read_current_observed_entry_prices(
-            snapshot_database=snapshot_database,
-            expected_database_sha256=str(context.snapshot_database_sha256),
-            decision_date=decision_date,
-            cycle_source_date=source_cycle_date,
-            decision_session_evidence=(
-                decision_session_evidence
-                if source_cycle_date == decision_date.isoformat()
-                else None
-            ),
-            symbols=normalized_symbols,
-            source_pins=source_pins,
-        )
-    if len(symbol_batches) > 1:
-        for batch_index, (batch_symbols, child_snapshot) in enumerate(
-            zip(symbol_batches, child_snapshots, strict=True)
-        ):
-            child_snapshot["entry_observation"] = _slice_current_observed_entry_observation(
-                full_entry_observation,
-                batch_symbols,
-            )
-            child_snapshot["content_sha256"] = _source_contract_hash_payload(
-                {key: value for key, value in child_snapshot.items() if key != "content_sha256"}
-            )
-            child_snapshots[batch_index] = child_snapshot
-        if snapshot_cohort is None or snapshot_source_binding is None:
-            return pending("current_observed_full_cohort_snapshot_binding_missing")
-        try:
-            composed = compose_current_observed_feature_snapshot_v2(
-                batch_snapshots=child_snapshots,
-                full_cohort=snapshot_cohort,
-                snapshot_source_binding=snapshot_source_binding,
-                source_binding_verifier=verify_saved_scheduled_snapshot_source_binding,
-            )
-            verify_current_observed_feature_snapshot_v2(composed, source_binding_verifier=verify_saved_scheduled_snapshot_source_binding)
-        except (TypeError, ValueError) as exc:
-            return pending(
-                "current_observed_feature_composition_verification_failed",
-                error_type=type(exc).__name__,
-                diagnostic=str(exc),
-                completed_batch_count=len(child_snapshots),
-                expected_batch_count=len(symbol_batches),
-            )
-        return dict(composed)
-
-    body = child_snapshots[0]
-    body["entry_observation"] = full_entry_observation
-    body["content_sha256"] = _source_contract_hash_payload(
-        {key: value for key, value in body.items() if key != "content_sha256"}
-    )
-    return body
 
 
-def _slice_current_observed_entry_observation(
-    observation: Mapping[str, Any],
-    symbols: tuple[str, ...],
-) -> dict[str, Any]:
-    """Project one exact full-cohort entry proof to an immutable child batch."""
-
-    sliced = dict(observation)
-    raw_pins = observation.get("entry_price_pin_by_symbol")
-    if not isinstance(raw_pins, Mapping):
-        raise ValueError("current-observed full entry observation has no pin map")
-    pins = {symbol: raw_pins[symbol] for symbol in symbols if symbol in raw_pins}
-    sliced["entry_price_pin_by_symbol"] = pins
-    missing = observation.get("missing_symbols")
-    missing_symbols = (
-        [symbol for symbol in symbols if symbol in set(str(item) for item in missing)]
-        if isinstance(missing, list)
-        else []
-    )
-    if observation.get("status") == "captured":
-        if set(pins) != set(symbols) or missing_symbols:
-            raise ValueError("captured entry observation does not cover its exact feature batch")
-    else:
-        if not missing_symbols:
-            missing_symbols = [symbol for symbol in symbols if symbol not in pins]
-        sliced["missing_symbols"] = missing_symbols
-    return sliced
+from scripts.scheduled.recommendation_learning.current_observed_child import (
+    _slice_current_observed_entry_observation as _slice_current_observed_entry_observation,
+)
 
 
 def _current_observed_feature_child_snapshot(
@@ -3709,67 +2780,38 @@ def _current_observed_feature_child_snapshot(
     pins: Mapping[str, Any],
     feature_builder: HistoricalFeatureBuilder,
 ) -> dict[str, Any]:
-    """Create one hash-bound v1 snapshot for a <=16-symbol provider call."""
-
-    if tuple(str(row["symbol"]) for row in rows) != batch_symbols:
-        raise ValueError("current-observed feature child symbols differ from its batch")
-    source_context_envelope_digest = _normalized_sha256_hex(
-        pins.get("source_context_envelope_sha256")
+    from scripts.scheduled.recommendation_learning.current_observed_child import _current_observed_feature_child_snapshot as build_child
+    return build_child(
+        rows=rows,
+        source_rows_sha256_by_table=source_rows_sha256_by_table,
+        batch_symbols=batch_symbols,
+        decision_date=decision_date,
+        expected_feature_as_of=expected_feature_as_of,
+        history_start_date=history_start_date,
+        observed_at=observed_at,
+        source_cycle_date=source_cycle_date,
+        source_cycle_id=source_cycle_id,
+        source_raw_run_id=source_raw_run_id,
+        discovery_raw_run_id=discovery_raw_run_id,
+        discovery_terminal_path=discovery_terminal_path,
+        discovery_terminal_sha256=discovery_terminal_sha256,
+        child_status=child_status,
+        reuse_source_identity=reuse_source_identity,
+        status_path=status_path,
+        status_sha256=status_sha256,
+        status_bytes=status_bytes,
+        terminal_path=terminal_path,
+        terminal_sha256=terminal_sha256,
+        snapshot_database=snapshot_database,
+        context=context,
+        pins=pins,
+        feature_builder=feature_builder,
+        _normalized_sha256_hex=_normalized_sha256_hex,
+        _source_contract_hash_payload=_source_contract_hash_payload,
+        CORE_LONG_HISTORY_FEATURE_REGISTRY=CORE_LONG_HISTORY_FEATURE_REGISTRY,
+        HistoricalFeatureBuilder=HistoricalFeatureBuilder,
+        CURRENT_OBSERVED_FEATURE_SNAPSHOT_V1=CURRENT_OBSERVED_FEATURE_SNAPSHOT_V1,
     )
-    if source_context_envelope_digest is None:
-        raise ValueError("current-observed source-context envelope SHA-256 is invalid")
-    entry_observation: dict[str, Any] = {
-        "status": "pending",
-        "reason": "entry_observation_not_attached",
-    }
-    body: dict[str, Any] = {
-        "schema_version": CURRENT_OBSERVED_FEATURE_SNAPSHOT_V1,
-        "status": "captured",
-        "verified": True,
-        "decision_date": decision_date.isoformat(),
-        "feature_as_of_date": expected_feature_as_of,
-        "history_start_date": history_start_date,
-        "observed_at": observed_at.isoformat(),
-        "cycle_source_date": source_cycle_date,
-        "cycle_id": source_cycle_id,
-        "raw_run_id": source_raw_run_id,
-        "discovery_raw_run_id": discovery_raw_run_id,
-        "discovery_cycle_terminal_path": str(discovery_terminal_path),
-        "discovery_cycle_terminal_sha256": str(discovery_terminal_sha256),
-        "discovery_cycle_terminal_status": child_status,
-        "reuse_source_identity": (
-            dict(reuse_source_identity) if isinstance(reuse_source_identity, Mapping) else None
-        ),
-        "discovery_status_path": str(status_path.resolve()),
-        "discovery_status_sha256": status_sha256,
-        "discovery_status_bytes_base64": base64.b64encode(status_bytes).decode("ascii"),
-        "cycle_terminal_path": str(terminal_path),
-        "cycle_terminal_sha256": terminal_sha256,
-        "snapshot_database_path": str(snapshot_database),
-        "snapshot_database_sha256": str(context.snapshot_database_sha256),
-        "snapshot_receipt_path": str(context.snapshot_receipt_path),
-        "snapshot_receipt_sha256": str(context.snapshot_receipt_sha256),
-        "source_context_envelope_path": str(pins["source_context_envelope_path"]),
-        "source_context_envelope_sha256": "sha256:" + source_context_envelope_digest,
-        "source_rows_sha256_by_table": {name: value for name, value in source_rows_sha256_by_table.items()},
-        "feature_registry_id": CORE_LONG_HISTORY_FEATURE_REGISTRY.registry_id,
-        "feature_registry_hash": CORE_LONG_HISTORY_FEATURE_REGISTRY.registry_hash,
-        "feature_schema_hash": HistoricalFeatureBuilder(
-            CORE_LONG_HISTORY_FEATURE_REGISTRY
-        ).load_contract.schema_hash,
-        "symbols": list(batch_symbols),
-        "rows": rows,
-        "row_count": len(rows),
-        "rows_sha256": _source_contract_hash_payload({"rows": rows}),
-        "entry_observation": entry_observation,
-        "current_restated": True,
-        "historical_pit_eligible": False,
-        "formal_training_allowed": False,
-        "research_only": True,
-        "reason": "verified_current_observation_not_historical_pit",
-    }
-    body["content_sha256"] = _source_contract_hash_payload(body)
-    return body
 
 
 def _read_current_observed_entry_prices(
@@ -4337,152 +3379,37 @@ def _run_after_close_research_entry_lane(
     observed_at: datetime, feature_snapshot: Mapping[str, Any],
     source_policy: str | None = None,
 ) -> dict[str, Any]:
-    """保存盤後 T+1 計畫，並在次交易日 Quick 證據可用後計算開盤至收盤報酬。"""
-    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
-        return {"status": "pending", "reason": "after_close_observation_clock_invalid"}
-    mode_fields = research_policy_fields(
-        source_policy, decision_date=decision_date if source_policy else None
+    from scripts.scheduled.recommendation_learning.after_close_entry import (
+        AfterCloseEntryPorts, _run_after_close_research_entry_lane as run_entry_lane,
     )
-    if source_policy == RESEARCH_POST_CLOSE_POLICY:
-        try:
-            require_research_after_cutoff(observed_at, decision_date)
-        except ValueError:
-            return {
-                "status": "pending",
-                "reason": "research_post_close_2100_t1_cutoff_not_reached",
-                **mode_fields,
-            }
-    elif observed_at.astimezone(TAIPEI) < datetime.combine(decision_date, time(20, 20), TAIPEI):
-        return {"status": "pending", "reason": "after_close_cutoff_not_reached"}
-    lane_root = learning_output_root.resolve() / "recommendation_learning"
-    if source_policy == RESEARCH_POST_CLOSE_POLICY:
-        lane_root = lane_root / RESEARCH_POST_CLOSE_POLICY
-    plan_root = lane_root / "after_close_research_entry_plans"
-    result: dict[str, Any] = {"status": "pending", "reason": "no_after_close_plan_due",
-                              "plans_written": [], "outcomes": [], **mode_fields}
-    if source_policy == RESEARCH_POST_CLOSE_POLICY:
-        result.update({"gross_return_no_cost": True, "warnings": list(BANK_WARNINGS)})
-    if plan_root.exists():
-        if not _path_is_plain(plan_root, directory=True):
-            return {"status": "blocked", "reason": "after_close_plan_root_unsafe"}
-        plan_files = sorted(plan_root.glob("*.json"), key=lambda item: item.name)
-        if len(plan_files) > 512:
-            return {"status": "blocked", "reason": "after_close_plan_scan_bound_exceeded"}
-        from data_module.after_close_research_entry_plan import consume_after_close_entry_plan
-        for plan_path in plan_files:
-            if not _path_is_plain(plan_path, directory=False):
-                return {"status": "blocked", "reason": "after_close_plan_file_unsafe"}
-            try:
-                plan = json.loads(plan_path.read_text(encoding="utf-8"))
-                if not isinstance(plan, Mapping) or plan.get("schema_version") != "after-close-research-entry-plan.v1":
-                    continue
-                plan_body = {key: value for key, value in plan.items() if key != "content_sha256"}
-                if plan.get("content_sha256") != _source_contract_hash_payload(plan_body):
-                    return {"status": "blocked", "reason": "after_close_plan_content_hash_mismatch"}
-                if plan.get("planned_entry_date") != decision_date.isoformat():
-                    continue
-                outcome = consume_after_close_entry_plan(
-                    plan=plan, output_root=market_output_root, data_root=data_root,
-                    database_path=database_path, evaluation_at=observed_at,
-                    source_policy=source_policy,
-                )
-                if outcome.get("status") == "observed":
-                    outcome_body = {
-                        **outcome,
-                        "plan_path": str(plan_path.resolve()),
-                        "plan_sha256": _sha256_file(plan_path),
-                    }
-                    outcome_body["content_sha256"] = _source_contract_hash_payload(outcome_body)
-                    outcome_dir = lane_root / "after_close_research_outcomes"
-                    bundle_ref = outcome.get("quick_bundle_reference")
-                    bundle_sha = str(bundle_ref.get("sha256", "")) if isinstance(bundle_ref, Mapping) else ""
-                    outcome_path = outcome_dir / f"{_sha256_file(plan_path)[7:39]}-{bundle_sha[-16:]}.json"
-                    _write_json_once(outcome_path, outcome_body)
-                    outcome = {
-                        **outcome,
-                        "outcome_path": str(outcome_path.resolve()),
-                        "outcome_sha256": _sha256_file(outcome_path),
-                    }
-                result["outcomes"].append({"plan_path": str(plan_path), **outcome})
-            except (OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
-                result["outcomes"].append({
-                    "plan_path": str(plan_path), "status": "blocked",
-                    "reason": f"after_close_plan_consumer_failed:{type(exc).__name__}",
-                })
-    if (
-        feature_snapshot.get("status") == "captured"
-        and feature_snapshot.get("decision_date") == decision_date.isoformat()
-        and _is_sha256_text(feature_snapshot.get("content_sha256"))
-        and isinstance(feature_snapshot.get("symbols"), list)
-        and feature_snapshot.get("symbols")
-    ):
-        calendar_path, closure_path = _natural_maturity_calendar_paths(
-            calendar_cache_path=calendar_cache_path,
-            temporary_closure_path=temporary_closure_path,
-        )
-        calendar = OfficialTradingCalendar(
-            db_path=source_db, calendar_cache_path=calendar_path,
-            temporary_closure_path=closure_path,
-        )
-        from data_module.after_close_research_entry_plan import plan_from_latest_quick_bundle
-        source_session_date = date.fromisoformat(
-            str(feature_snapshot.get("cycle_source_date") or decision_date.isoformat())
-        )
-        plan = plan_from_latest_quick_bundle(
-            decision_at=observed_at, source_date=source_session_date,
-            output_root=market_output_root, data_root=data_root,
-            database_path=database_path, calendar=calendar,
-            source_policy=source_policy,
-        )
-        if plan.get("status") == "planned":
-            symbols = sorted({str(item).strip() for item in feature_snapshot["symbols"] if str(item).strip()})
-            if not symbols or len(symbols) != len(feature_snapshot["symbols"]):
-                return {**result, "status": "blocked", "reason": "after_close_feature_cohort_invalid"}
-            plan_body = {
-                **plan,
-                "symbols": symbols,
-                "feature_snapshot_sha256": feature_snapshot["content_sha256"],
-                "feature_snapshot_cycle_id": feature_snapshot.get("cycle_id"),
-                "decision_at": observed_at.isoformat(),
-                "entry_basis": "next_official_session_open",
-                "return_basis": "same_session_open_to_close_gross",
-                "research_only": True, "historical_pit_eligible": False,
-                "formal_training_allowed": False, "order_created": False,
-                "g6_raw_run_id": feature_snapshot.get("raw_run_id"),
-                "g6_cycle_id": feature_snapshot.get("cycle_id"),
-                "g6_cycle_terminal_path": feature_snapshot.get("cycle_terminal_path"),
-                "g6_cycle_terminal_sha256": feature_snapshot.get("cycle_terminal_sha256"),
-                **mode_fields,
-                **(
-                    {"gross_return_no_cost": True, "warnings": list(BANK_WARNINGS)}
-                    if source_policy == RESEARCH_POST_CLOSE_POLICY
-                    else {}
-                ),
-            }
-            plan_digest = _source_contract_hash_payload(plan_body)
-            plan_payload = {**plan_body, "content_sha256": plan_digest}
-            cycle_token = hashlib.sha256(
-                str(feature_snapshot.get("cycle_id") or "").encode("utf-8")
-            ).hexdigest()[:20]
-            plan_path = plan_root / f"{decision_date.isoformat()}-{cycle_token}-{plan_digest[7:39]}.json"
-            _write_json_once(plan_path, plan_payload)
-            result["plans_written"].append({
-                "path": str(plan_path.resolve()), "sha256": _sha256_file(plan_path),
-                "planned_entry_date": plan_payload["planned_entry_date"],
-            })
-    if result["plans_written"]:
-        result.update({"status": "planned", "reason": "after_close_t1_plan_saved"})
-    elif any(item.get("status") == "observed" for item in result["outcomes"]):
-        result.update({"status": "observed", "reason": "after_close_t1_return_observed"})
-    elif result["outcomes"]:
-        result.update({"status": "pending", "reason": "after_close_t1_outcome_pending"})
-    if source_policy == RESEARCH_POST_CLOSE_POLICY:
-        result["source_policy"] = RESEARCH_POST_CLOSE_POLICY
-        result["formal_pit"] = False
-        result["promotion_eligible"] = False
-        result["gross_return_no_cost"] = True
-        result["warnings"] = list(BANK_WARNINGS)
-    return result
+    return run_entry_lane(
+        learning_output_root=learning_output_root,
+        market_output_root=market_output_root,
+        data_root=data_root,
+        database_path=database_path,
+        source_db=source_db,
+        calendar_cache_path=calendar_cache_path,
+        temporary_closure_path=temporary_closure_path,
+        decision_date=decision_date,
+        observed_at=observed_at,
+        feature_snapshot=feature_snapshot,
+        source_policy=source_policy,
+        ports=AfterCloseEntryPorts(
+            datetime=datetime,
+            BANK_WARNINGS=BANK_WARNINGS,
+            OfficialTradingCalendar=OfficialTradingCalendar,
+            RESEARCH_POST_CLOSE_POLICY=RESEARCH_POST_CLOSE_POLICY,
+            TAIPEI=TAIPEI,
+            _is_sha256_text=_is_sha256_text,
+            _natural_maturity_calendar_paths=_natural_maturity_calendar_paths,
+            _path_is_plain=_path_is_plain,
+            _sha256_file=_sha256_file,
+            _source_contract_hash_payload=_source_contract_hash_payload,
+            _write_json_once=_write_json_once,
+            require_research_after_cutoff=require_research_after_cutoff,
+            research_policy_fields=research_policy_fields,
+        ),
+    )
 
 
 def _persist_current_observed_input_capture(

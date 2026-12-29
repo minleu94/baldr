@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import sys
+import threading
+import time
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -12,6 +14,7 @@ from unittest.mock import MagicMock
 import pandas as pd
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from app_module.recommendation.composition import build_recommendation_composition
@@ -51,6 +54,26 @@ def qt_app() -> QApplication:
     if instance is None:
         instance = QApplication(sys.argv)
     return instance
+
+
+
+def _wait_registry_readback(app: QApplication, view: BacktestView) -> None:
+    deadline = time.monotonic() + 40
+    while view._registry_portfolio_workers and time.monotonic() < deadline:
+        QTest.qWait(10)
+        app.processEvents()
+    assert not view._registry_portfolio_workers, "Registry readback worker did not finish"
+    app.processEvents()
+
+
+
+def _wait_portfolio_history(app: QApplication, view: BacktestView) -> None:
+    deadline = time.monotonic() + 10
+    while view._portfolio_history_workers and time.monotonic() < deadline:
+        QTest.qWait(10)
+        app.processEvents()
+    assert not view._portfolio_history_workers, "portfolio history worker did not finish"
+    app.processEvents()
 
 
 def _execution(
@@ -392,6 +415,7 @@ def test_ui_save_keeps_v1_registry_run_when_child_is_unavailable(
     )
     widget.run_list.item(run_index).setSelected(True)
     widget.open_selected_recommendation_run()
+    _wait_registry_readback(qt_app, reopened)
 
     assert type(reopened.current_recommendation_portfolio_result) is RecommendationPortfolioBacktestResultDTO
     assert reopened.current_recommendation_portfolio_result.to_dict() == result.to_dict()
@@ -465,6 +489,7 @@ def test_empty_snapshot_registry_save_marks_lineage_unavailable_and_restarts_emp
     )
     widget.run_list.item(run_index).setSelected(True)
     widget.open_selected_recommendation_run()
+    _wait_registry_readback(qt_app, reopened)
     qt_app.processEvents()
 
     restored = reopened.current_recommendation_portfolio_result
@@ -548,6 +573,7 @@ def test_registry_open_restarts_full_portfolio_dto_without_current_benchmark(
 
     assert widget.open_recommendation_button.isEnabled() is True
     widget.open_selected_recommendation_run()
+    _wait_registry_readback(qt_app, reopened)
     qt_app.processEvents()
 
     loaded = reopened.current_recommendation_portfolio_result
@@ -610,6 +636,7 @@ def test_registry_open_reports_markerless_old_run_as_typed_unavailable(
     item.setSelected(True)
 
     widget.open_selected_recommendation_run()
+    _wait_registry_readback(qt_app, view)
 
     assert view.current_recommendation_portfolio_result is None
     assert view.current_recommendation_registry_run_id is None
@@ -654,6 +681,7 @@ def test_registry_open_corruption_does_not_apply_partial_dto(
     item.setSelected(True)
 
     widget.open_selected_recommendation_run()
+    _wait_registry_readback(qt_app, reopened)
 
     assert reopened.current_recommendation_portfolio_result is None
     assert reopened.current_recommendation_registry_run_id is None
@@ -681,13 +709,15 @@ def test_registry_open_result_is_discarded_after_new_execution_starts(
 
     reopened = _view(config, ResearchRunService(config))
     reopened.current_recommendation_portfolio_result = None
-    monkeypatch.setattr(
-        RecommendationPortfolioResultReader,
-        "read",
-        lambda _reader, _run_id: (
-            reopened._mark_research_execution_started() or result
-        ),
-    )
+    entered, release = threading.Event(), threading.Event()
+
+    def delayed_read(_reader, _run_id, **_kwargs):
+        entered.set()
+        if not release.wait(5):
+            raise TimeoutError("test did not release registry read")
+        return result
+
+    monkeypatch.setattr(RecommendationPortfolioResultReader, "read", delayed_read)
     widget = reopened.result_panel.add_registry_compare_tab()
     widget.refresh_runs()
     item = next(
@@ -697,7 +727,16 @@ def test_registry_open_result_is_discarded_after_new_execution_starts(
     )
     item.setSelected(True)
 
-    widget.open_selected_recommendation_run()
+    try:
+        widget.open_selected_recommendation_run()
+        deadline = time.monotonic() + 3
+        while not entered.is_set() and time.monotonic() < deadline:
+            QTest.qWait(10)
+        assert entered.is_set()
+        reopened._mark_research_execution_started()
+    finally:
+        release.set()
+        _wait_registry_readback(qt_app, reopened)
 
     assert reopened._execution_generation == 2
     assert reopened.current_recommendation_portfolio_result is None
@@ -755,6 +794,9 @@ def test_interactive_registry_save_keeps_legacy_history_controls_separate(
             "created_at": "2026-09-24T10:00:00-07:00",
         }
     ]
+    view.portfolio_run_repository.list_runs_page.return_value = (
+        view.portfolio_run_repository.list_runs.return_value, 1
+    )
     view.delete_portfolio_result_btn.setEnabled(True)
     view.promote_portfolio_result_btn.setEnabled(True)
     messages: list[tuple[object, ...]] = []
@@ -771,7 +813,7 @@ def test_interactive_registry_save_keeps_legacy_history_controls_separate(
     )
 
     view._save_recommendation_portfolio_result()
-    qt_app.processEvents()
+    _wait_portfolio_history(qt_app, view)
 
     run_id = view.current_recommendation_registry_run_id
     assert run_id is not None

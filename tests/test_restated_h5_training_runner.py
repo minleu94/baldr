@@ -177,6 +177,9 @@ def test_training_runtime_binding_hashes_sources_versions_and_arguments() -> Non
         "ml_module/allocation_out_of_core_training_service.py"
     ].startswith("sha256:")
     assert binding["source_file_sha256"][
+        "ml_module/allocation_ooc_calibration_summary.py"
+    ].startswith("sha256:")
+    assert binding["source_file_sha256"][
         "scripts/train_ml_allocation_restated_research.py"
     ].startswith("sha256:")
     assert {"numpy", "scikit-learn", "scipy", "joblib", "pyarrow", "threadpoolctl"}.issubset(

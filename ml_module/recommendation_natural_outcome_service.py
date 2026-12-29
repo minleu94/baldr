@@ -51,84 +51,25 @@ from ml_module.recommendation_cost_scenario import (
     estimate_round_trip_cost,
     verify_estimated_cost_observation,
 )
+from ml_module.recommendation_natural_outcome_models import (
+    RecommendationNaturalOutcomeResult as RecommendationNaturalOutcomeResult,
+    PersonalNaturalOutcomeProjection as PersonalNaturalOutcomeProjection,
+    _CurrentObservedOutcomeSource as _CurrentObservedOutcomeSource,
+    _current_observed_outcome_receipt_body as _current_observed_outcome_receipt_body,
+    _current_outcome_source_binding as _current_outcome_source_binding,
+    _is_current_outcome_sha256 as _is_current_outcome_sha256,
+)
+from ml_module.recommendation_natural_outcome_costs import (
+    _decimal_or_none as _decimal_or_none,
+    _estimated_personal_cost_is_complete as _estimated_personal_cost_is_complete,
+    _personal_after_cost_fields as _personal_after_cost_fields,
+    _personal_after_cost_status as _personal_after_cost_status,
+    _return_bp as _return_bp,
+)
 from ml_module.recommendation_inference_provenance import (
     RecommendationProvenanceError,
     read_inference_projection_receipt,
 )
-
-
-@dataclass(frozen=True)
-class RecommendationNaturalOutcomeResult:
-    status: str
-    reason: str
-    capture_path: str
-    evaluation_date: str
-    matured_sample_count: int
-    evidence: NaturalEvidenceReceiptReference | None = None
-    diagnostics: tuple[str, ...] = ()
-    capture_paths: tuple[str, ...] = ()
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "schema_version": "recommendation-natural-outcome-result.v1",
-            "status": self.status,
-            "reason": self.reason,
-            "capture_path": self.capture_path,
-            "capture_paths": list(self.capture_paths),
-            "evaluation_date": self.evaluation_date,
-            "matured_sample_count": self.matured_sample_count,
-            "evidence": self.evidence.to_dict() if self.evidence is not None else None,
-            "diagnostics": list(self.diagnostics),
-            "historical_replay_is_natural_evidence": False,
-        }
-
-
-@dataclass(frozen=True)
-class PersonalNaturalOutcomeProjection:
-    """一次個人捕獲的唯讀成熟投影；不建立 promotion／global evidence。"""
-
-    status: str
-    reason: str
-    capture_id: str
-    result_id: str
-    policy_sha256: str
-    candidate_id: str
-    receipt_hash: str
-    cost_scenario_hash: str
-    evaluation_at: str
-    evaluation_date: str
-    endpoint_date: str | None
-    matured_sample_count: int
-    pending_sample_count: int
-    outcomes: tuple[Mapping[str, Any], ...] = ()
-    metrics: Mapping[str, int | None] | None = None
-    diagnostics: tuple[str, ...] = ()
-    after_cost_status: str = "unknown"
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "schema_version": "recommendation-personal-natural-outcome-projection.v1",
-            "status": self.status,
-            "reason": self.reason,
-            "capture_id": self.capture_id,
-            "result_id": self.result_id,
-            "policy_sha256": self.policy_sha256,
-            "candidate_id": self.candidate_id,
-            "receipt_hash": self.receipt_hash,
-            "cost_scenario_hash": self.cost_scenario_hash,
-            "evaluation_at": self.evaluation_at,
-            "evaluation_date": self.evaluation_date,
-            "horizon_sessions": 20,
-            "endpoint_date": self.endpoint_date,
-            "matured_sample_count": self.matured_sample_count,
-            "pending_sample_count": self.pending_sample_count,
-            "outcomes": [dict(item) for item in self.outcomes],
-            "metrics": dict(self.metrics) if self.metrics is not None else None,
-            "after_cost_status": self.after_cost_status,
-            "diagnostics": list(self.diagnostics),
-            "global_natural_evidence_created": False,
-            "promotion_credit_created": False,
-        }
 
 
 class RecommendationNaturalOutcomeService:
@@ -4037,120 +3978,9 @@ def _expected_cost_contract_hash(scenario: Any) -> str:
     )
 
 
-def _decimal_or_none(value: Any) -> Decimal | None:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        parsed = Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError):
-        return None
-    return parsed if parsed.is_finite() else None
-
-
 def _validate_personal_probability(value: object, field_name: str) -> None:
     if isinstance(value, bool) or type(value) is not int or not 0 <= value <= 10_000:
         raise ValueError(f"personal outcome {field_name} is invalid")
-
-
-def _estimated_personal_cost_is_complete(
-    outcome: MaturedRecommendationOutcome,
-    scenario: RecommendationCostScenario,
-) -> bool:
-    """Apply the existing estimated fees/tax boundary without inventing liquidity."""
-
-    if (
-        outcome.cost_estimate_status != "estimated"
-        or outcome.estimated_round_trip_cost_bp is None
-        or outcome.cost_scenario_hash != scenario.scenario_hash
-    ):
-        return False
-    gross_buy = _decimal_or_none(outcome.gross_buy_amount_twd)
-    gross_sell = _decimal_or_none(outcome.gross_sell_amount_twd)
-    buy_cost = _decimal_or_none(outcome.estimated_buy_cost_twd)
-    sell_cost = _decimal_or_none(outcome.estimated_sell_cost_twd)
-    round_trip = _decimal_or_none(outcome.estimated_round_trip_cost_twd)
-    net_profit = _decimal_or_none(outcome.net_profit_twd)
-    if any(value is None for value in (gross_buy, gross_sell, buy_cost, sell_cost, round_trip, net_profit)):
-        return False
-    assert gross_buy is not None
-    assert gross_sell is not None
-    assert buy_cost is not None
-    assert sell_cost is not None
-    assert round_trip is not None
-    assert net_profit is not None
-    if gross_buy <= 0 or gross_sell <= 0 or buy_cost < 0 or sell_cost < 0:
-        return False
-    if round_trip != buy_cost + sell_cost:
-        raise ValueError("personal estimated round-trip cost does not match side costs")
-    if net_profit != gross_sell - gross_buy - buy_cost - sell_cost:
-        raise ValueError("personal estimated exact net profit does not match cost components")
-    return True
-
-
-def _personal_after_cost_fields(
-    outcome: MaturedRecommendationOutcome,
-    scenario: RecommendationCostScenario,
-) -> dict[str, int | str | None]:
-    """Return after-cost label and only the metrics supported by this cost lane."""
-
-    if scenario.is_estimated:
-        net_profit = _decimal_or_none(outcome.net_profit_twd)
-        if net_profit is None or not _estimated_personal_cost_is_complete(outcome, scenario):
-            return {
-                "after_cost_profit_label": None,
-                "after_cost_profit_bp": None,
-                "after_cost_profit_twd": None,
-                "after_cost_status": "unknown_estimated_cost_inputs",
-            }
-        return {
-            "after_cost_profit_label": int(net_profit > 0),
-            "after_cost_profit_bp": None,
-            "after_cost_profit_twd": str(net_profit),
-            "after_cost_status": "estimated_fees_tax_only",
-        }
-
-    fixed_cost_bp = scenario.fixed_round_trip_cost_bp
-    liquidity_cost_bp = outcome.observed_liquidity_cost_bp
-    liquidity_source = outcome.observed_liquidity_cost_source
-    if (
-        isinstance(fixed_cost_bp, bool)
-        or type(fixed_cost_bp) is not int
-        or fixed_cost_bp < 0
-        or isinstance(liquidity_cost_bp, bool)
-        or type(liquidity_cost_bp) is not int
-        or liquidity_cost_bp < 0
-        or type(liquidity_source) is not str
-        or not liquidity_source.strip()
-    ):
-        return {
-            "after_cost_profit_label": None,
-            "after_cost_profit_bp": None,
-            "after_cost_profit_twd": None,
-            "after_cost_status": "unknown_missing_liquidity_cost",
-        }
-    profit_bp = outcome.stock_return_bp - fixed_cost_bp - liquidity_cost_bp
-    return {
-        "after_cost_profit_label": int(profit_bp > 0),
-        "after_cost_profit_bp": profit_bp,
-        "after_cost_profit_twd": None,
-        "after_cost_status": "fixed_plus_observed_liquidity",
-    }
-
-
-def _personal_after_cost_status(rows: list[Mapping[str, Any]]) -> str:
-    if any(row.get("after_cost_profit_label") is None for row in rows):
-        return "pending_cost_or_liquidity_evidence"
-    if any(row.get("after_cost_profit_probability_bp") is None for row in rows):
-        return "label_matured_probability_unavailable"
-    return "matured_with_after_cost_probability"
-
-
-def _return_bp(start: Any, end: Any) -> int:
-    from decimal import Decimal, ROUND_HALF_EVEN
-
-    start_decimal = start if isinstance(start, Decimal) else Decimal(str(start))
-    end_decimal = end if isinstance(end, Decimal) else Decimal(str(end))
-    return int(((end_decimal / start_decimal - Decimal(1)) * Decimal(10_000)).quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
 
 
 def _strict_evaluation_at(value: str) -> datetime:
@@ -4189,144 +4019,6 @@ class _CurrentObservedOutcomePending(RuntimeError):
     """A valid current-observed outcome is not mature or not yet available."""
 
 
-@dataclass(frozen=True)
-class _CurrentObservedOutcomeSource:
-    feature_snapshot: Mapping[str, Any]
-    source_contract_path: str
-    source_contract_file_sha256: str
-    source_contract_content_sha256: str
-    source_contract_binding_sha256: str
-    raw_snapshot: Any
-    session_proof: Mapping[str, Any]
-    endpoint_date: str
-    database_sha256: str
-    source_rows_sha256_by_table: Mapping[str, str]
-    observed_at: str
-    observed_date: str
-    raw_snapshots_by_symbol: Mapping[str, Any] = field(default_factory=dict)
-    query_batch_by_symbol: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
-    query_batches: tuple[Mapping[str, Any], ...] = ()
-    input_capture_schema_version: str = "recommendation-current-observed-input-capture.v1"
-
-    def to_receipt_dict(self) -> dict[str, Any]:
-        snapshot = self.feature_snapshot
-        payload: dict[str, Any] = {
-            "schema_version": snapshot.get("schema_version"),
-            "cycle_id": snapshot.get("cycle_id"),
-            "raw_run_id": snapshot.get("raw_run_id"),
-            "source_date": snapshot.get("cycle_source_date"),
-            "decision_date": snapshot.get("decision_date"),
-            "feature_as_of_date": snapshot.get("feature_as_of_date"),
-            "observed_at": self.observed_at,
-            "local_observed_at": self.observed_at,
-            "discovery_status_path": snapshot.get("discovery_status_path"),
-            "discovery_status_sha256": snapshot.get("discovery_status_sha256"),
-            "cycle_terminal_path": snapshot.get("cycle_terminal_path"),
-            "cycle_terminal_sha256": snapshot.get("cycle_terminal_sha256"),
-            "snapshot_database_path": snapshot.get("snapshot_database_path"),
-            "snapshot_database_sha256": self.database_sha256,
-            "snapshot_receipt_path": snapshot.get("snapshot_receipt_path"),
-            "snapshot_receipt_sha256": snapshot.get("snapshot_receipt_sha256"),
-            "source_context_envelope_path": snapshot.get("source_context_envelope_path"),
-            "source_context_envelope_sha256": snapshot.get("source_context_envelope_sha256"),
-            "feature_snapshot_sha256": snapshot.get("content_sha256"),
-            "resolver_session_proof": dict(self.session_proof),
-            "source_contract_path": self.source_contract_path,
-            "source_contract_file_sha256": self.source_contract_file_sha256,
-            "source_contract_content_sha256": self.source_contract_content_sha256,
-            "source_contract_binding_sha256": self.source_contract_binding_sha256,
-            "historical_pit_eligible": False,
-            "formal_training_allowed": False,
-            "current_restated": True,
-            "research_only": True,
-        }
-        if self.input_capture_schema_version == "recommendation-current-observed-input-capture.v2":
-            if snapshot.get("schema_version") == "recommendation-current-observed-feature-snapshot.v2":
-                payload["composition_sha256"] = snapshot.get("composition_sha256")
-            else:
-                payload["feature_source_rows_sha256_by_table"] = dict(
-                    snapshot.get("source_rows_sha256_by_table") or {}
-                )
-            payload["outcome_query_batches"] = [dict(batch) for batch in self.query_batches]
-            payload["outcome_query_batches_sha256"] = _hash_payload(
-                {
-                    "schema_version": "recommendation-current-observed-outcome-query-composition.v1",
-                    "capture_symbols": sorted(self.query_batch_by_symbol),
-                    "batches": [dict(batch) for batch in self.query_batches],
-                }
-            )
-        else:
-            feature_source_hashes = snapshot.get("source_rows_sha256_by_table")
-            payload["source_rows_sha256_by_table"] = dict(
-                feature_source_hashes
-                if isinstance(feature_source_hashes, Mapping)
-                else self.source_rows_sha256_by_table
-            )
-            payload["outcome_query_source_rows_sha256_by_table"] = dict(
-                self.source_rows_sha256_by_table
-            )
-            if snapshot.get("schema_version") == "recommendation-current-observed-feature-snapshot.v2":
-                payload["composition_sha256"] = snapshot.get("composition_sha256")
-        return payload
-
-
-def _current_observed_outcome_receipt_body(
-    *,
-    status: str,
-    reason: str,
-    capture_path: str,
-    capture_sha256: str,
-    capture_id: str | None,
-    capture_cycle_id: str | None,
-    decision_date: str | None,
-    evaluation_at: str,
-    endpoint_date: str | None,
-    outcomes: tuple[Mapping[str, Any], ...] | list[Mapping[str, Any]],
-    pending_rows: tuple[Mapping[str, Any], ...] | list[Mapping[str, Any]],
-    diagnostics: tuple[str, ...] | list[str],
-    current_observed_snapshot: Mapping[str, Any] | None,
-    source_contract_binding_sha256: str | None,
-    capture_schema_version: str = "",
-) -> dict[str, Any]:
-    receipt_schema = (
-        "recommendation-current-observed-natural-outcome-receipt.v2"
-        if capture_schema_version == "recommendation-current-observed-input-capture.v2"
-        else "recommendation-current-observed-natural-outcome-receipt.v1"
-    )
-    body: dict[str, Any] = {
-        "schema_version": receipt_schema,
-        "status": status,
-        "reason": reason,
-        "capture_path": capture_path,
-        "capture_sha256": capture_sha256,
-        "capture_id": capture_id,
-        "capture_cycle_id": capture_cycle_id,
-        "decision_date": decision_date,
-        "evaluation_at": evaluation_at,
-        "horizon_sessions": 20,
-        "endpoint_date": endpoint_date,
-        "matured_sample_count": len(outcomes),
-        "pending_sample_count": len(pending_rows),
-        "source_contract_binding_sha256": source_contract_binding_sha256,
-        "source_available_at": None,
-        "current_observed_snapshot": (
-            dict(current_observed_snapshot) if current_observed_snapshot is not None else None
-        ),
-        "outcomes": [dict(row) for row in outcomes],
-        "pending_rows": [dict(row) for row in pending_rows],
-        "diagnostics": list(diagnostics),
-        "current_restated": True,
-        "historical_pit_eligible": False,
-        "formal_training_allowed": False,
-        "research_only": True,
-        "natural_outcome_only": True,
-        "historical_replay_is_natural_evidence": False,
-        "promotion_credit_created": False,
-    }
-    body["receipt_content_sha256"] = _hash_payload(body)
-    return body
-
-
 def _persist_current_observed_outcome_receipt(
     path: Path,
     body: Mapping[str, Any],
@@ -4358,75 +4050,6 @@ def _persist_current_observed_outcome_receipt(
     result["receipt_path"] = str(path.resolve())
     result["receipt_file_sha256"] = _sha256_file(path)
     return result
-
-
-def _current_outcome_source_binding(
-    contract: Mapping[str, Any],
-    receipt: Mapping[str, Any],
-    snapshot: Mapping[str, Any],
-) -> dict[str, Any]:
-    contract_path = str(receipt.get("contract_path") or "")
-    content_hash = str(receipt.get("contract_content_sha256") or "")
-    file_hash = str(receipt.get("contract_file_sha256") or "")
-    feature_hash = str(snapshot.get("content_sha256") or "")
-    if not contract_path or not all(
-        _is_current_outcome_sha256(item) for item in (content_hash, file_hash, feature_hash)
-    ):
-        raise ValueError("later current-observed source contract receipt pins are incomplete")
-    binding: dict[str, Any] = {
-        "schema_version": "recommendation-calibration-capture-source-binding.v2",
-        "binding_mode": "current_observed",
-        "contract_path": contract_path,
-        "contract_content_sha256": content_hash,
-        "contract_file_sha256": file_hash,
-        "decision_date": contract.get("decision_date"),
-        "symbols": list(contract.get("symbols", ()))
-        if isinstance(contract.get("symbols"), (list, tuple))
-        else [],
-        "current_observed_feature_snapshot": dict(snapshot),
-        "current_observed_feature_snapshot_sha256": feature_hash,
-        "feature_snapshot_content_sha256": feature_hash,
-        "historical_pit_eligible": False,
-        "formal_training_allowed": False,
-        "current_restated": True,
-        "research_only": True,
-        "source_semantics": "current_observed_outcome_source;not_historical_PIT",
-    }
-    for field_name in (
-        "cycle_id",
-        "raw_run_id",
-        "cycle_source_date",
-        "discovery_status_path",
-        "discovery_status_sha256",
-        "cycle_terminal_path",
-        "cycle_terminal_sha256",
-        "discovery_raw_run_id",
-        "discovery_cycle_terminal_path",
-        "discovery_cycle_terminal_sha256",
-        "discovery_cycle_terminal_status",
-        "reuse_source_identity",
-        "snapshot_database_path",
-        "snapshot_database_sha256",
-        "snapshot_receipt_path",
-        "snapshot_receipt_sha256",
-        "source_context_envelope_path",
-        "source_context_envelope_sha256",
-        "feature_as_of_date",
-        "observed_at",
-        "feature_registry_id",
-        "feature_registry_hash",
-        "feature_schema_hash",
-        "rows_sha256",
-        "row_count",
-    ):
-        binding[field_name] = snapshot.get(field_name)
-    if snapshot.get("schema_version") == "recommendation-current-observed-feature-snapshot.v2":
-        binding["scope_mode"] = snapshot.get("scope_mode")
-        binding["cohort_hash"] = snapshot.get("cohort_hash")
-        binding["composition_sha256"] = snapshot.get("composition_sha256")
-    elif "composition_sha256" in snapshot:
-        binding["composition_sha256"] = snapshot.get("composition_sha256")
-    return binding
 
 
 def _current_outcome_verification_row(row: Mapping[str, Any], decision_day: date) -> dict[str, Any]:
@@ -4988,15 +4611,6 @@ def _decimal_text(value: Decimal) -> str:
     if not value.is_finite():
         raise ValueError("decimal source value must be finite")
     return format(value, "f")
-
-
-def _is_current_outcome_sha256(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 71
-        and value.startswith("sha256:")
-        and all(character in "0123456789abcdef" for character in value[7:])
-    )
 
 
 def _current_observed_outcome_root(capture_path: Path) -> Path:

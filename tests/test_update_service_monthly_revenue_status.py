@@ -40,9 +40,10 @@ def test_monthly_revenue_snapshot_resolver_rejects_directory_as_input(
 def test_fetch_mops_monthly_revenue_snapshot_candidate_is_candidate_only(
     test_config,
     monkeypatch,
+    tmp_path,
 ) -> None:
     # Keep generated paths short enough for Windows raw-path limits.
-    test_config.output_root = Path.cwd() / ".pytest-owned-temp" / "monthly-revenue-candidate"
+    test_config.output_root = tmp_path / "o"
 
     def html_for(market: str) -> str:
         market_title = "\u4e0a\u5e02" if market == "twse" else "\u4e0a\u6ac3"

@@ -40,9 +40,24 @@ from ml_module.allocation_training_service import (
 )
 from ml_module.purged_walk_forward import MLTimeWindowRow, PurgedWalkForwardFold
 
+from ml_module.current_restated_model_validation import (
+    ModelValidationPorts,
+    _declared_estimator_classes as _declared_estimator_classes,
+    _validate_model_bundle as _validate_model_bundle,
+    _validate_manifest_registry_impl,
+    _validate_declared_model_contract_impl,
+    _validate_verified_current_restated_fold_qualification_impl,
+    _verify_model_fit_clocks_impl,
+)
 
-class CurrentRestatedResearchError(ValueError):
-    """current-restated 研究輸入或 artifact 違反明確時鐘／整數契約。"""
+from ml_module.current_restated_research_invocation import (
+    CurrentRestatedResearchError as CurrentRestatedResearchError,
+    CurrentRestatedResearchInvocation as CurrentRestatedResearchInvocation,
+    ResearchInvocationPorts,
+    _plain_sha256 as _plain_sha256,
+    add_current_restated_research_arguments as add_current_restated_research_arguments,
+    parse_current_restated_research_invocation_impl,
+)
 
 
 # Keep the minimum-history qualification separate from the event calendar's
@@ -65,157 +80,35 @@ _LEGACY_MAX_CURRENT_RESTATED_RAW_DATASET_CONTENT_BYTES = 2 * 1024 * 1024 * 1024
 _MAX_CURRENT_RESTATED_RAW_DATASET_CONTENT_BYTES = 4 * 1024 * 1024 * 1024
 _MAX_MODEL_FIT_AUDIT_BYTES = 64 * 1024 * 1024
 
-
-@dataclass(frozen=True, slots=True)
-class CurrentRestatedResearchInvocation:
-    """舊排程入口共同傳遞的已釘選研究輸入；不代表正式推薦 cohort。"""
-
-    source_context_path: Path
-    source_context_sha256: str
-    outcome_receipt_path: Path
-    outcome_receipt_sha256: str
-    raw_publication_manifest_sha256: str
-    raw_dataset_manifest_sha256: str
-    outcome_feature_registry_sha256: str
-    b_consumption_receipt_path: Path
-    b_consumption_receipt_sha256: str
-    b_candidate_manifest_sha256: str
-    b_adapted_manifest_sha256: str
-    b_feature_registry_sha256: str
-    model_manifest_path: Path
-    model_manifest_sha256: str
-    model_bundle_sha256: str
-    current_symbols: tuple[str, ...]
-    current_event_date: str
-    b_current_observation_freeze: str
-    inference_at: str | None
-    output_root: Path
-
-    def __post_init__(self) -> None:
-        """Canonicalize pinned digests for direct and CLI construction alike.
-
-        The CLI parser already strips an optional ``sha256:`` prefix. Scheduled
-        callers also construct this value directly from receipts, which retain
-        that prefix. Store one canonical bare-hex representation so the same
-        verified bytes compare identically on either call path.
-        """
-
-        digest_fields = (
-            "source_context_sha256",
-            "outcome_receipt_sha256",
-            "raw_publication_manifest_sha256",
-            "raw_dataset_manifest_sha256",
-            "outcome_feature_registry_sha256",
-            "b_consumption_receipt_sha256",
-            "b_candidate_manifest_sha256",
-            "b_adapted_manifest_sha256",
-            "b_feature_registry_sha256",
-            "model_manifest_sha256",
-            "model_bundle_sha256",
-        )
-        for field_name in digest_fields:
-            value = getattr(self, field_name)
-            object.__setattr__(
-                self,
-                field_name,
-                _plain_sha256(value, f"invocation.{field_name}"),
-            )
-
-    def stable_binding_payload(self) -> dict[str, Any]:
-        """回傳 parent／child 可比較的來源身分；排除每次執行的 inference clock。"""
-
-        return {
-            "schema_version": "current-restated-source-row-research-binding.v1",
-            "mode": "source_row_outcome_research",
-            "source_context_sha256": self.source_context_sha256,
-            "outcome_receipt_sha256": self.outcome_receipt_sha256,
-            "raw_publication_manifest_sha256": self.raw_publication_manifest_sha256,
-            "raw_dataset_manifest_sha256": self.raw_dataset_manifest_sha256,
-            "outcome_feature_registry_sha256": self.outcome_feature_registry_sha256,
-            "b_consumption_receipt_sha256": self.b_consumption_receipt_sha256,
-            "b_candidate_manifest_sha256": self.b_candidate_manifest_sha256,
-            "b_adapted_manifest_sha256": self.b_adapted_manifest_sha256,
-            "b_feature_registry_sha256": self.b_feature_registry_sha256,
-            "model_manifest_sha256": self.model_manifest_sha256,
-            "model_bundle_sha256": self.model_bundle_sha256,
-            "current_symbols": list(self.current_symbols),
-            "current_event_date": self.current_event_date,
-            "b_current_observation_freeze": self.b_current_observation_freeze,
-            "historical_pit_eligible": False,
-            "formal_calibration_performed": False,
-            "model_training_performed": False,
-            "verified_model_reused": True,
-        }
-
-    def child_arguments(self) -> list[str]:
-        """將相同外部 pins 轉成既有 Legacy learning child 的 CLI 參數。"""
-
-        values = (
-            ("--research-context-file", self.source_context_path),
-            ("--research-context-sha256", self.source_context_sha256),
-            ("--research-outcome-receipt", self.outcome_receipt_path),
-            ("--research-outcome-receipt-sha256", self.outcome_receipt_sha256),
-            ("--research-raw-publication-manifest-sha256", self.raw_publication_manifest_sha256),
-            ("--research-raw-dataset-manifest-sha256", self.raw_dataset_manifest_sha256),
-            ("--research-outcome-feature-registry-sha256", self.outcome_feature_registry_sha256),
-            ("--research-b-consumption-receipt", self.b_consumption_receipt_path),
-            ("--research-b-consumption-receipt-sha256", self.b_consumption_receipt_sha256),
-            ("--research-b-candidate-manifest-sha256", self.b_candidate_manifest_sha256),
-            ("--research-b-adapted-manifest-sha256", self.b_adapted_manifest_sha256),
-            ("--research-b-feature-registry-sha256", self.b_feature_registry_sha256),
-            ("--research-model-manifest", self.model_manifest_path),
-            ("--research-model-manifest-sha256", self.model_manifest_sha256),
-            ("--research-model-bundle-sha256", self.model_bundle_sha256),
-            ("--research-current-symbols", ",".join(self.current_symbols)),
-            ("--research-current-event-date", self.current_event_date),
-            ("--research-b-current-observation-freeze", self.b_current_observation_freeze),
-            ("--research-output-root", self.output_root),
-        )
-        result = ["--current-restated-research-only"]
-        for flag, value in values:
-            result.extend((flag, str(value)))
-        if self.inference_at is not None:
-            result.extend(("--research-inference-at", self.inference_at))
-        return result
+_CURRENT_RESTATED_TRAINING_SOURCE_PATHS = (
+    'ml_module/current_restated_research_bridge.py',
+    'ml_module/current_restated_research_invocation.py',
+    'ml_module/current_restated_model_validation.py',
+    'ml_module/allocation_training_service.py',
+    'ml_module/historical_feature_builder.py',
+    'ml_module/feature_registry.py',
+    'ml_module/model_artifact_loader.py',
+    'data_module/ml_daily_price_revision_gate.py',
+    'data_module/portfolio_ml_current_restated_outcome_store.py',
+    'data_module/ml_pit_year_shard_exporter.py',
+    'data_module/portfolio_ml_dataset_assembler.py',
+    'data_module/portfolio_ml_dataset_models.py',
+    'data_module/portfolio_ml_dataset_label_math.py',
+    'data_module/ml_historical_snapshot_provider.py',
+    'data_module/ml_price_availability_contract.py',
+    'data_module/portfolio_ml_direct_numeric_store.py',
+    'data_module/portfolio_ml_direct_module_custody.py',
+    'data_module/portfolio_ml_direct_year_writer.py',
+    'data_module/portfolio_ml_direct_custody.py',
+    'data_module/ml_research_direct_ooc_adapter.py',
+    'scripts/train_bounded_restated_research.py',
+)
 
 
-def add_current_restated_research_arguments(
-    parser: argparse.ArgumentParser,
-    *,
-    include_reference_snapshot: bool = False,
-) -> None:
-    """為既有入口加入成對的 explicit opt-in 與完整來源 pins。"""
 
-    parser.add_argument(
-        "--current-restated-research-only",
-        action="store_true",
-        help="只執行隔離的 source-row outcome research sidecar，不啟動正式校準／推薦。",
-    )
-    parser.add_argument("--research-context-file", type=Path, default=None)
-    parser.add_argument("--research-context-sha256", default=None)
-    parser.add_argument("--research-outcome-receipt", type=Path, default=None)
-    parser.add_argument("--research-outcome-receipt-sha256", default=None)
-    parser.add_argument("--research-raw-publication-manifest-sha256", default=None)
-    parser.add_argument("--research-raw-dataset-manifest-sha256", default=None)
-    parser.add_argument("--research-outcome-feature-registry-sha256", default=None)
-    parser.add_argument("--research-b-consumption-receipt", type=Path, default=None)
-    parser.add_argument("--research-b-consumption-receipt-sha256", default=None)
-    parser.add_argument("--research-b-candidate-manifest-sha256", default=None)
-    parser.add_argument("--research-b-adapted-manifest-sha256", default=None)
-    parser.add_argument("--research-b-feature-registry-sha256", default=None)
-    parser.add_argument("--research-model-manifest", type=Path, default=None)
-    parser.add_argument("--research-model-manifest-sha256", default=None)
-    parser.add_argument("--research-model-bundle-sha256", default=None)
-    parser.add_argument("--research-current-symbols", default=None)
-    parser.add_argument("--research-current-event-date", default=None)
-    parser.add_argument("--research-b-current-observation-freeze", default=None)
-    parser.add_argument("--research-inference-at", default=None)
-    parser.add_argument("--research-output-root", type=Path, default=None)
-    if include_reference_snapshot:
-        parser.add_argument("--research-reference-snapshot-result-id", default=None)
-        parser.add_argument("--research-reference-snapshot-cohort-hash", default=None)
-        parser.add_argument("--research-reference-snapshot-output-path", type=Path, default=None)
-        parser.add_argument("--research-reference-snapshot-output-sha256", default=None)
+
+
+
 
 
 def parse_current_restated_research_invocation(
@@ -224,157 +117,14 @@ def parse_current_restated_research_invocation(
     repository_root: Path | None = None,
     now: datetime | None = None,
 ) -> CurrentRestatedResearchInvocation | None:
-    """驗證 CLI opt-in 的完整 pin group；default run 不受新增欄位影響。"""
-
-    argument_fields = (
-        "research_context_file",
-        "research_context_sha256",
-        "research_outcome_receipt",
-        "research_outcome_receipt_sha256",
-        "research_raw_publication_manifest_sha256",
-        "research_raw_dataset_manifest_sha256",
-        "research_outcome_feature_registry_sha256",
-        "research_b_consumption_receipt",
-        "research_b_consumption_receipt_sha256",
-        "research_b_candidate_manifest_sha256",
-        "research_b_adapted_manifest_sha256",
-        "research_b_feature_registry_sha256",
-        "research_model_manifest",
-        "research_model_manifest_sha256",
-        "research_model_bundle_sha256",
-        "research_current_symbols",
-        "research_current_event_date",
-        "research_b_current_observation_freeze",
-        "research_inference_at",
-        "research_output_root",
-    )
-    supplied = [
-        name for name in argument_fields if getattr(args, name, None) is not None
-    ]
-    enabled = getattr(args, "current_restated_research_only", False)
-    if not isinstance(enabled, bool):
-        raise CurrentRestatedResearchError("research opt-in flag must be bool")
-    if not enabled:
-        if supplied:
-            raise CurrentRestatedResearchError(
-                "research pins require --current-restated-research-only"
-            )
-        return None
-    required_fields = tuple(
-        name for name in argument_fields if name != "research_inference_at"
-    )
-    missing = [name for name in required_fields if getattr(args, name, None) is None]
-    if missing:
-        raise CurrentRestatedResearchError(
-            "research-only mode is missing required pins: " + ", ".join(missing)
-        )
-
-    def _path_argument(name: str, role: str) -> Path:
-        value = getattr(args, name)
-        if not isinstance(value, Path):
-            raise CurrentRestatedResearchError(f"{role} path must be a Path")
-        try:
-            path = resolve_ml_research_output_path(
-                value,
-                repository_root=repository_root,
-                access="read",
-            )
-        except (OSError, TypeError, ValueError) as exc:
-            raise CurrentRestatedResearchError(f"{role} path is outside approved research output") from exc
-        if path.is_symlink() or not path.is_file() or path.resolve(strict=True) != path:
-            raise CurrentRestatedResearchError(f"{role} must be a regular research file")
-        return path
-
-    def _digest_argument(name: str) -> str:
-        return _plain_sha256(getattr(args, name), name)
-
-    context_path = _path_argument("research_context_file", "source context")
-    outcome_receipt_path = _path_argument("research_outcome_receipt", "Direct receipt")
-    b_receipt_path = _path_argument("research_b_consumption_receipt", "B consumption receipt")
-    model_manifest_path = _path_argument("research_model_manifest", "model manifest")
-    symbol_text = getattr(args, "research_current_symbols")
-    if not isinstance(symbol_text, str) or not symbol_text:
-        raise CurrentRestatedResearchError("research current symbols must be comma-separated text")
-    symbols = tuple(symbol_text.split(","))
-    if (
-        not symbols
-        or len(symbols) > 16
-        or any(not symbol or symbol != symbol.strip() for symbol in symbols)
-        or len(set(symbols)) != len(symbols)
-        or any(not all(character.isalnum() for character in symbol) for symbol in symbols)
-    ):
-        raise CurrentRestatedResearchError("research current symbol list is invalid")
-    event_date = getattr(args, "research_current_event_date")
-    if not isinstance(event_date, str):
-        raise CurrentRestatedResearchError("research current event date must be ISO text")
-    _strict_date(event_date, "research_current_event_date")
-    b_freeze_text = getattr(args, "research_b_current_observation_freeze")
-    b_freeze = _aware_iso(b_freeze_text, "research_b_current_observation_freeze")
-    actual_now = now or datetime.now(timezone.utc)
-    if actual_now.tzinfo is None or actual_now.utcoffset() is None:
-        raise CurrentRestatedResearchError("validator clock must be aware")
-    actual_now = actual_now.astimezone(timezone.utc)
-    if b_freeze > actual_now:
-        raise CurrentRestatedResearchError("B current-observation freeze is later than the actual clock")
-    inference_value = getattr(args, "research_inference_at")
-    inference_text: str | None = None
-    if inference_value is not None:
-        if not isinstance(inference_value, str):
-            raise CurrentRestatedResearchError("research inference clock must be ISO text")
-        inference = _aware_iso(inference_value, "research_inference_at")
-        if inference > actual_now:
-            raise CurrentRestatedResearchError("research inference clock is later than the actual clock")
-        inference_text = inference.isoformat()
-    output_value = getattr(args, "research_output_root")
-    if not isinstance(output_value, Path):
-        raise CurrentRestatedResearchError("research output root must be a Path")
-    try:
-        output_root = resolve_ml_research_output_path(
-            output_value,
-            repository_root=repository_root,
-            access="write",
-        )
-    except (OSError, TypeError, ValueError) as exc:
-        raise CurrentRestatedResearchError("research output root is outside approved output/ml_research") from exc
-    if output_root.is_symlink() or output_root.is_file():
-        raise CurrentRestatedResearchError("research output root must be a non-reparse directory path")
-
-    expected_file_pins = (
-        (context_path, "research_context_sha256"),
-        (outcome_receipt_path, "research_outcome_receipt_sha256"),
-        (b_receipt_path, "research_b_consumption_receipt_sha256"),
-        (model_manifest_path, "research_model_manifest_sha256"),
-    )
-    normalized_file_pins = {
-        field: _digest_argument(field) for _path, field in expected_file_pins
-    }
-    for path, field in expected_file_pins:
-        if _sha256_file(path) != normalized_file_pins[field]:
-            raise CurrentRestatedResearchError(
-                f"{field} does not match the input file's current bytes"
-            )
-
-    return CurrentRestatedResearchInvocation(
-        source_context_path=context_path,
-        source_context_sha256=normalized_file_pins["research_context_sha256"],
-        outcome_receipt_path=outcome_receipt_path,
-        outcome_receipt_sha256=normalized_file_pins["research_outcome_receipt_sha256"],
-        raw_publication_manifest_sha256=_digest_argument("research_raw_publication_manifest_sha256"),
-        raw_dataset_manifest_sha256=_digest_argument("research_raw_dataset_manifest_sha256"),
-        outcome_feature_registry_sha256=_digest_argument("research_outcome_feature_registry_sha256"),
-        b_consumption_receipt_path=b_receipt_path,
-        b_consumption_receipt_sha256=_digest_argument("research_b_consumption_receipt_sha256"),
-        b_candidate_manifest_sha256=_digest_argument("research_b_candidate_manifest_sha256"),
-        b_adapted_manifest_sha256=_digest_argument("research_b_adapted_manifest_sha256"),
-        b_feature_registry_sha256=_digest_argument("research_b_feature_registry_sha256"),
-        model_manifest_path=model_manifest_path,
-        model_manifest_sha256=_digest_argument("research_model_manifest_sha256"),
-        model_bundle_sha256=_digest_argument("research_model_bundle_sha256"),
-        current_symbols=symbols,
-        current_event_date=event_date,
-        b_current_observation_freeze=b_freeze.isoformat(),
-        inference_at=inference_text,
-        output_root=output_root,
+    """驗證研究模式的完整釘選輸入與時鐘。"""
+    return parse_current_restated_research_invocation_impl(
+        args, repository_root=repository_root, now=now,
+        ports=ResearchInvocationPorts(
+            _aware_iso=_aware_iso, _sha256_file=_sha256_file,
+            _strict_date=_strict_date,
+            resolve_ml_research_output_path=resolve_ml_research_output_path,
+        ),
     )
 
 
@@ -3422,22 +3172,7 @@ def capture_current_restated_training_code_pins() -> Mapping[str, str]:
     """Capture the source files whose exact implementation fits and reads models."""
 
     root = Path(__file__).resolve().parents[1]
-    relatives = (
-        "ml_module/current_restated_research_bridge.py",
-        "ml_module/allocation_training_service.py",
-        "ml_module/historical_feature_builder.py",
-        "ml_module/feature_registry.py",
-        "ml_module/model_artifact_loader.py",
-        "data_module/ml_daily_price_revision_gate.py",
-        "data_module/portfolio_ml_current_restated_outcome_store.py",
-        "data_module/ml_pit_year_shard_exporter.py",
-        "data_module/portfolio_ml_dataset_assembler.py",
-        "data_module/ml_historical_snapshot_provider.py",
-        "data_module/ml_price_availability_contract.py",
-        "data_module/portfolio_ml_direct_numeric_store.py",
-        "data_module/ml_research_direct_ooc_adapter.py",
-        "scripts/train_bounded_restated_research.py",
-    )
+    relatives = _CURRENT_RESTATED_TRAINING_SOURCE_PATHS
     pins: dict[str, str] = {}
     for relative in relatives:
         path = root / relative
@@ -4955,529 +4690,47 @@ def _verify_source_context_payload(value: Any, training_as_of: Any) -> None:
             )
 
 
-def _validate_model_bundle(
-    models: Mapping[str, Any],
-    model_keys: tuple[str, ...],
-    packs: Sequence[FeaturePackDefinition],
-) -> dict[str, dict[str, Any]]:
-    pack_by_id = {pack.pack_id: pack for pack in packs}
-    if set(models) != set(model_keys):
-        raise CurrentRestatedResearchError("model keys disagree with the fit audit")
-    shape_map: dict[str, dict[str, Any]] = {}
-    for key, model in models.items():
-        try:
-            prefix, pack_id, horizon_text, algorithm = key.split("|", 3)
-            horizon = int(horizon_text.removeprefix("h"))
-        except (ValueError, TypeError) as exc:
-            raise CurrentRestatedResearchError("model key is malformed") from exc
-        if prefix != "final" or pack_id not in pack_by_id or horizon <= 0:
-            raise CurrentRestatedResearchError("model key is outside the final research profile")
-        width = len(pack_by_id[pack_id].feature_ids)
-        if algorithm == "ridge_logistic":
-            if type(model) is not Pipeline:
-                raise CurrentRestatedResearchError("Ridge estimator is not the expected sklearn pipeline")
-            try:
-                check_is_fitted(model)
-            except Exception as exc:
-                raise CurrentRestatedResearchError("Ridge pipeline is not fitted") from exc
-            if tuple(name for name, _ in model.steps) != ("imputer", "scaler", "model"):
-                raise CurrentRestatedResearchError("Ridge pipeline steps are incompatible")
-            imputer = model.named_steps["imputer"]
-            scaler = model.named_steps["scaler"]
-            regressor = model.named_steps["model"]
-            if (
-                type(imputer) is not SimpleImputer
-                or imputer.strategy != "median"
-                or imputer.add_indicator is not True
-                or imputer.keep_empty_features is not True
-                or type(scaler) is not StandardScaler
-                or type(regressor) is not Ridge
-                or int(model.n_features_in_) != width
-            ):
-                raise CurrentRestatedResearchError("Ridge pipeline parameters or width are incompatible")
-            for fitted_component in (imputer, scaler, regressor):
-                try:
-                    check_is_fitted(fitted_component)
-                except Exception as exc:
-                    raise CurrentRestatedResearchError("Ridge pipeline contains an unfitted component") from exc
-            indicator = getattr(imputer, "indicator_", None)
-            indicator_indices_value = getattr(indicator, "features_", None)
-            if (
-                indicator is None
-                or not isinstance(indicator_indices_value, np.ndarray)
-                or indicator_indices_value.ndim != 1
-                or not np.issubdtype(indicator_indices_value.dtype, np.integer)
-            ):
-                raise CurrentRestatedResearchError("Ridge pipeline missing-indicator metadata is invalid")
-            indicator_indices = tuple(int(value) for value in indicator_indices_value.tolist())
-            if (
-                len(indicator_indices) != len(set(indicator_indices))
-                or tuple(sorted(indicator_indices)) != indicator_indices
-                or any(value < 0 or value >= width for value in indicator_indices)
-            ):
-                raise CurrentRestatedResearchError("Ridge pipeline missing-indicator columns are invalid")
-            transformed_width = width + len(indicator_indices)
-            if (
-                getattr(imputer, "statistics_", np.empty(0)).shape != (width,)
-                or getattr(scaler, "n_features_in_", None) != transformed_width
-                or getattr(regressor, "n_features_in_", None) != transformed_width
-            ):
-                raise CurrentRestatedResearchError("Ridge pipeline fitted component shapes are incompatible")
-            matrix_width = transformed_width
-        elif algorithm == "hist_gradient_boosting":
-            if type(model) is not HistGradientBoostingRegressor or int(model.n_features_in_) != width * 2:
-                raise CurrentRestatedResearchError("HistGradientBoosting shape or estimator class is incompatible")
-            try:
-                check_is_fitted(model)
-            except Exception as exc:
-                raise CurrentRestatedResearchError("HistGradientBoosting estimator is not fitted") from exc
-            matrix_width = width * 2
-            transformed_width = matrix_width
-            indicator_indices = ()
-        else:
-            raise CurrentRestatedResearchError("model key names an unsupported algorithm")
-        shape_map[key] = {
-            "feature_width": width,
-            "matrix_width": matrix_width,
-            "transformed_width": transformed_width,
-            "missing_indicator_indices": list(indicator_indices),
-            "horizon": horizon,
-        }
-    return shape_map
 
 
-def _validate_manifest_registry(
-    manifest: Mapping[str, Any], registry: Sequence[Mapping[str, Any]]
-) -> tuple[tuple[str, ...], dict[str, int], tuple[FeaturePackDefinition, ...]]:
-    entry = _mapping(manifest.get("feature_registry"), "feature_registry")
-    ids: list[str] = []
-    scales: dict[str, int] = {}
-    for item in registry:
-        feature_id = item.get("feature_id")
-        scale = item.get("scale")
-        if not isinstance(feature_id, str) or isinstance(scale, bool) or not isinstance(scale, int) or not 0 <= scale <= 18:
-            raise CurrentRestatedResearchError("loaded feature registry has an invalid ID or exponent")
-        ids.append(feature_id)
-        scales[feature_id] = scale
-    if len(ids) != len(set(ids)) or ids != entry.get("feature_ids") or scales != entry.get("scale_exponents"):
-        raise CurrentRestatedResearchError("loaded registry order or scales differ from model manifest")
-    if sha256(_canonical_json_bytes(registry)).hexdigest() != entry.get("sha256"):
-        raise CurrentRestatedResearchError("feature registry canonical hash mismatch")
-    raw_packs = manifest.get("feature_packs")
-    if not isinstance(raw_packs, list) or not raw_packs:
-        raise CurrentRestatedResearchError("model feature packs are absent")
-    packs = tuple(
-        FeaturePackDefinition(str(item["pack_id"]), tuple(str(value) for value in item["feature_ids"]))
-        for item in raw_packs
-        if isinstance(item, dict)
+
+
+
+
+
+
+
+
+
+
+def _model_validation_ports() -> ModelValidationPorts:
+    return ModelValidationPorts(
+        _CURRENT_RESTATED_FOLD_CALENDAR_V1=_CURRENT_RESTATED_FOLD_CALENDAR_V1,
+        _CURRENT_RESTATED_FOLD_CALENDAR_V2=_CURRENT_RESTATED_FOLD_CALENDAR_V2,
+        _CURRENT_RESTATED_MINIMUM_CALENDAR_SESSIONS=_CURRENT_RESTATED_MINIMUM_CALENDAR_SESSIONS,
+        _aware_iso=_aware_iso,
+        _canonical_json_bytes=_canonical_json_bytes,
+        _declared_estimator_classes=_declared_estimator_classes,
+        _mapping=_mapping,
+        _plain_sha256=_plain_sha256,
+        _sha256_bytes=_sha256_bytes,
+        _strict_date=_strict_date,
     )
-    if len(packs) != len(raw_packs) or [feature for pack in packs for feature in pack.feature_ids] != ids:
-        raise CurrentRestatedResearchError("model packs do not partition the ordered registry")
-    return tuple(ids), scales, packs
 
 
-def _declared_estimator_classes(model_keys: Sequence[str]) -> dict[str, str]:
-    classes: dict[str, str] = {}
-    for key in model_keys:
-        try:
-            prefix, _pack_id, horizon_text, algorithm = key.split("|", 3)
-            horizon = int(horizon_text.removeprefix("h"))
-        except (AttributeError, TypeError, ValueError) as exc:
-            raise CurrentRestatedResearchError("model key is malformed") from exc
-        if prefix != "final" or horizon <= 0:
-            raise CurrentRestatedResearchError("model key is outside the approved final profile")
-        if algorithm == "ridge_logistic":
-            classes[key] = "sklearn.pipeline.Pipeline"
-        elif algorithm == "hist_gradient_boosting":
-            classes[key] = "sklearn.ensemble.HistGradientBoostingRegressor"
-        else:
-            raise CurrentRestatedResearchError("model key names an unsupported estimator profile")
-    return classes
+def _validate_manifest_registry(manifest: Mapping[str, Any], registry: Sequence[Mapping[str, Any]]) -> tuple[tuple[str, ...], dict[str, int], tuple[FeaturePackDefinition, ...]]:
+    return _validate_manifest_registry_impl(manifest, registry, ports=_model_validation_ports())
 
 
-def _validate_declared_model_contract(
-    entry: Mapping[str, Any],
-    audit: Mapping[str, Any],
-    packs: Sequence[FeaturePackDefinition],
-) -> list[str]:
-    """Validate declared identity and dimensions using JSON before loading pickle bytes."""
-
-    keys_value = entry.get("model_keys")
-    if (
-        not isinstance(keys_value, list)
-        or not keys_value
-        or any(not isinstance(key, str) for key in keys_value)
-        or keys_value != sorted(set(keys_value))
-    ):
-        raise CurrentRestatedResearchError("model key list must be a sorted unique string list")
-    model_keys = cast(list[str], keys_value)
-    if audit.get("model_keys") != model_keys:
-        raise CurrentRestatedResearchError("fit audit model keys differ from the declared bundle")
-    classes = entry.get("estimator_classes")
-    if not isinstance(classes, dict) or classes != _declared_estimator_classes(model_keys):
-        raise CurrentRestatedResearchError("declared estimator classes differ from the fixed research profile")
-    shapes = entry.get("shapes")
-    if not isinstance(shapes, dict) or set(shapes) != set(model_keys):
-        raise CurrentRestatedResearchError("declared model shapes are incomplete")
-    pack_by_id = {pack.pack_id: pack for pack in packs}
-    horizons: set[int] = set()
-    algorithms: set[str] = set()
-    for key in model_keys:
-        try:
-            prefix, pack_id, horizon_text, algorithm = key.split("|", 3)
-            horizon_text_value = horizon_text.removeprefix("h")
-            horizon = int(horizon_text_value)
-        except (AttributeError, TypeError, ValueError) as exc:
-            raise CurrentRestatedResearchError("model key is malformed") from exc
-        if (
-            prefix != "final"
-            or pack_id not in pack_by_id
-            or horizon <= 0
-            or str(horizon) != horizon_text_value
-            or algorithm not in {"ridge_logistic", "hist_gradient_boosting"}
-        ):
-            raise CurrentRestatedResearchError("model key is outside the declared feature/horizon profile")
-        width = len(pack_by_id[pack_id].feature_ids)
-        shape = shapes.get(key)
-        if not isinstance(shape, dict):
-            raise CurrentRestatedResearchError("declared model shape is outside the fixed profile")
-        indicator_indices = shape.get("missing_indicator_indices")
-        if (
-            not isinstance(indicator_indices, list)
-            or any(type(value) is not int for value in indicator_indices)
-            or len(indicator_indices) != len(set(indicator_indices))
-            or indicator_indices != sorted(indicator_indices)
-            or any(value < 0 or value >= width for value in indicator_indices)
-        ):
-            raise CurrentRestatedResearchError("declared missing-indicator columns are invalid")
-        transformed_width = width + len(indicator_indices) if algorithm == "ridge_logistic" else width * 2
-        expected_matrix_width = transformed_width
-        if algorithm == "hist_gradient_boosting" and indicator_indices:
-            raise CurrentRestatedResearchError("HistGradientBoosting cannot declare imputer indicators")
-        if (
-            not isinstance(shape, dict)
-            or set(shape)
-            != {
-                "feature_width",
-                "matrix_width",
-                "transformed_width",
-                "missing_indicator_indices",
-                "horizon",
-            }
-            or any(
-                isinstance(shape.get(field), bool) or not isinstance(shape.get(field), int)
-                for field in ("feature_width", "matrix_width", "transformed_width", "horizon")
-            )
-            or shape
-            != {
-                "feature_width": width,
-                "matrix_width": expected_matrix_width,
-                "transformed_width": transformed_width,
-                "missing_indicator_indices": indicator_indices,
-                "horizon": horizon,
-            }
-        ):
-            raise CurrentRestatedResearchError("declared model shape is outside the fixed profile")
-        horizons.add(horizon)
-        algorithms.add(algorithm)
-    audit_algorithms = audit.get("algorithm_ids")
-    if (
-        not isinstance(audit_algorithms, list)
-        or any(not isinstance(item, str) for item in audit_algorithms)
-        or sorted(set(audit_algorithms)) != sorted(algorithms)
-        or len(audit_algorithms) != len(algorithms)
-        or audit.get("horizons") != sorted(horizons)
-    ):
-        raise CurrentRestatedResearchError("fit audit algorithm or horizon inventory differs from model keys")
-    if (
-        audit.get("schema_version") != "current-restated-outcome-only-fit-audit.v1"
-        or audit.get("dataset_temporality") != "current_restated_research"
-        or audit.get("target_heads") != ["benchmark_excess_return_bp"]
-        or audit.get("status") != "verified_base_outcome_only"
-        or audit.get("historical_pit") is not False
-        or audit.get("formal_oos_allowed") is not False
-        or audit.get("production_action_allowed") is not False
-        or audit.get("full_allocation_status") != "blocked_full_allocation_teacher_unavailable"
-    ):
-        raise CurrentRestatedResearchError("fit audit capability contract is invalid")
-    sample_count = audit.get("sample_count")
-    if isinstance(sample_count, bool) or not isinstance(sample_count, int) or sample_count <= 0:
-        raise CurrentRestatedResearchError("fit audit sample count is invalid")
-    calendar_value = audit.get("event_date_calendar")
-    if (
-        not isinstance(calendar_value, list)
-        or not calendar_value
-        or any(not isinstance(value, str) for value in calendar_value)
-    ):
-        raise CurrentRestatedResearchError("fit audit complete event-date calendar is invalid")
-    parsed_calendar = [_strict_date(value, "fit_audit.event_date_calendar") for value in calendar_value]
-    if parsed_calendar != sorted(set(parsed_calendar)):
-        raise CurrentRestatedResearchError("fit audit event-date calendar is not sorted and unique")
-    calendar_bytes = json.dumps(
-        calendar_value,
-        ensure_ascii=False,
-        sort_keys=False,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-    if audit.get("event_date_calendar_sha256") != sha256(calendar_bytes).hexdigest():
-        raise CurrentRestatedResearchError("fit audit event-date calendar hash mismatch")
-    calendar_value = audit.get("event_date_calendar")
-    if (
-        not isinstance(calendar_value, list)
-        or not calendar_value
-        or any(not isinstance(value, str) for value in calendar_value)
-    ):
-        raise CurrentRestatedResearchError("fit audit complete event-date calendar is invalid")
-    parsed_calendar = [_strict_date(value, "fit_audit.event_date_calendar") for value in calendar_value]
-    if parsed_calendar != sorted(set(parsed_calendar)):
-        raise CurrentRestatedResearchError("fit audit event-date calendar is not sorted and unique")
-    calendar_bytes = json.dumps(
-        calendar_value,
-        ensure_ascii=False,
-        sort_keys=False,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-    if audit.get("event_date_calendar_sha256") != sha256(calendar_bytes).hexdigest():
-        raise CurrentRestatedResearchError("fit audit event-date calendar hash mismatch")
-    folds = audit.get("folds")
-    if not isinstance(folds, list) or not folds:
-        raise CurrentRestatedResearchError("fit audit fold records are missing")
-    for fold in folds:
-        if (
-            not isinstance(fold, dict)
-            or fold.get("label_head") != "benchmark_excess_return_bp"
-            or isinstance(fold.get("purge_trading_days"), bool)
-            or fold.get("purge_trading_days") != 60
-            or isinstance(fold.get("embargo_trading_days"), bool)
-            or fold.get("embargo_trading_days") != 5
-            or fold.get("preprocessing_fit_scope") != "fold-local-training-rows-only"
-        ):
-            raise CurrentRestatedResearchError("fit audit fold contract is invalid")
-    return model_keys
+def _validate_declared_model_contract(entry: Mapping[str, Any], audit: Mapping[str, Any], packs: Sequence[FeaturePackDefinition]) -> list[str]:
+    return _validate_declared_model_contract_impl(entry, audit, packs, ports=_model_validation_ports())
 
 
-def _validate_verified_current_restated_fold_qualification(
-    audit: Mapping[str, Any],
-    *,
-    expected_direct_manifest_sha256: str,
-    expected_direct_event_date_calendar_sha256: str | None = None,
-) -> None:
-    """拒絕只宣告 60/5 或小型 smoke fold 的模型發布與重載。"""
-
-    qualification = audit.get("current_restated_verified_fold_qualification")
-    fit_selection = audit.get("fit_selection")
-    expected_fit_selection = {
-        "profile": "core19_current_restated_outcome_only.v1",
-        "horizons": [5],
-        "algorithms": ["ridge_logistic"],
-        "random_state": 42,
-        "ridge_alpha": 1,
-        "hgb_max_iter": 60,
-        "hgb_max_iter_applicability": "not_used_by_ridge_logistic_profile",
-    }
-    if fit_selection != expected_fit_selection:
-        raise CurrentRestatedResearchError("fit audit estimator selection differs from the fixed CORE19 profile")
-    if not isinstance(qualification, Mapping):
-        raise CurrentRestatedResearchError("fit audit lacks verified full-calendar fold qualification")
-    calendar = audit.get("event_date_calendar")
-    if not isinstance(calendar, list) or any(type(item) is not str for item in calendar):
-        raise CurrentRestatedResearchError("fit audit complete event-date calendar is invalid")
-    qualification_schema = qualification.get("schema_version")
-    calendar_count = qualification.get("event_date_calendar_count")
-    common_policy_valid = (
-        type(calendar_count) is int
-        and qualification.get("minimum_mature_train_dates") == 125
-        and qualification.get("minimum_test_dates") == 63
-        and qualification.get("minimum_purge_trading_days") == 60
-        and qualification.get("minimum_embargo_trading_days") == 5
-        and qualification.get("minimum_qualified_fold_count") == 4
-    )
-    if qualification_schema == _CURRENT_RESTATED_FOLD_CALENDAR_V1:
-        calendar_contract_valid = len(calendar) == _CURRENT_RESTATED_MINIMUM_CALENDAR_SESSIONS and (
-            calendar_count == _CURRENT_RESTATED_MINIMUM_CALENDAR_SESSIONS
-        )
-    elif qualification_schema == _CURRENT_RESTATED_FOLD_CALENDAR_V2:
-        calendar_contract_valid = (
-            len(calendar) >= _CURRENT_RESTATED_MINIMUM_CALENDAR_SESSIONS
-            and calendar_count == len(calendar)
-            and qualification.get("minimum_event_date_calendar_count")
-            == _CURRENT_RESTATED_MINIMUM_CALENDAR_SESSIONS
-            and qualification.get("calendar_scope")
-            == "complete_verified_direct_event_date_calendar"
-            and _plain_sha256(
-                qualification.get("direct_event_date_calendar_sha256"),
-                "fold_qualification.direct_event_date_calendar_sha256",
-            )
-            == _plain_sha256(
-                qualification.get("event_date_calendar_sha256"),
-                "fold_qualification.event_date_calendar_sha256",
-            )
-            and expected_direct_event_date_calendar_sha256 is not None
-            and _plain_sha256(
-                qualification.get("direct_event_date_calendar_sha256"),
-                "fold_qualification.direct_event_date_calendar_sha256",
-            )
-            == _plain_sha256(
-                expected_direct_event_date_calendar_sha256,
-                "expected_direct_event_date_calendar_sha256",
-            )
-        )
-    else:
-        calendar_contract_valid = False
-    if not common_policy_valid or not calendar_contract_valid:
-        raise CurrentRestatedResearchError(
-            "fit audit does not bind a complete verified calendar with the required 905/125/63/60/5/minimum-4 profile"
-        )
-    expected_direct = _plain_sha256(
-        expected_direct_manifest_sha256, "expected_direct_manifest_sha256"
-    )
-    if _plain_sha256(
-        qualification.get("direct_manifest_sha256"), "fold_qualification.direct_manifest_sha256"
-    ) != expected_direct:
-        raise CurrentRestatedResearchError("fold qualification is bound to another Direct manifest")
-    parsed_calendar = [_strict_date(item, "fit_audit.event_date_calendar") for item in calendar]
-    if parsed_calendar != sorted(set(parsed_calendar)):
-        raise CurrentRestatedResearchError("fit audit event-date calendar is not sorted and unique")
-    calendar_sha = _sha256_bytes(_canonical_json_bytes(calendar))
-    if (
-        _plain_sha256(
-            audit.get("event_date_calendar_sha256"), "fit_audit.event_date_calendar_sha256"
-        ) != calendar_sha
-        or _plain_sha256(
-            qualification.get("event_date_calendar_sha256"),
-            "fold_qualification.event_date_calendar_sha256",
-        ) != calendar_sha
-    ):
-        raise CurrentRestatedResearchError("fit audit calendar hash differs from qualified calendar bytes")
-    calendar_positions = {value: index for index, value in enumerate(calendar)}
-    raw_fold_rows = audit.get("folds")
-    qualified_folds = qualification.get("folds")
-    if not isinstance(raw_fold_rows, list) or not isinstance(qualified_folds, list):
-        raise CurrentRestatedResearchError("fit audit fold inventories are invalid")
-    if len(qualified_folds) < 4:
-        raise CurrentRestatedResearchError("fit audit has fewer than four qualified folds")
-    qualified_by_id: dict[str, Mapping[str, Any]] = {}
-    previous_test_end: int | None = None
-    for item in qualified_folds:
-        if not isinstance(item, Mapping) or not isinstance(item.get("fold_id"), str):
-            raise CurrentRestatedResearchError("qualified fold record is malformed")
-        fold_id = str(item["fold_id"])
-        if fold_id in qualified_by_id:
-            raise CurrentRestatedResearchError("qualified fold ids are duplicated")
-        qualified_by_id[fold_id] = item
-        start_text = item.get("test_start")
-        end_text = item.get("test_end")
-        if type(start_text) is not str or type(end_text) is not str:
-            raise CurrentRestatedResearchError("qualified fold test bounds are missing")
-        start_date = _strict_date(start_text, "qualified_fold.test_start")
-        end_date = _strict_date(end_text, "qualified_fold.test_end")
-        if start_text not in calendar_positions or end_text not in calendar_positions:
-            raise CurrentRestatedResearchError("qualified fold bounds are outside the full calendar")
-        start_index = calendar_positions[start_text]
-        end_index = calendar_positions[end_text]
-        train_indices = item.get("train_date_indices")
-        test_indices = item.get("test_date_indices")
-        int_list = lambda value: (
-            isinstance(value, list)
-            and all(type(entry) is int and 0 <= entry < len(calendar) for entry in value)
-            and value == sorted(set(value))
-        )
-        if not int_list(train_indices) or not int_list(test_indices):
-            raise CurrentRestatedResearchError("qualified fold calendar indices are invalid")
-        if (
-            not train_indices
-            or not test_indices
-            or test_indices[0] != start_index
-            or test_indices[-1] != end_index
-            or len(test_indices) < 63
-            or len(train_indices) < 125
-        ):
-            raise CurrentRestatedResearchError("qualified fold has fewer than 125/63 calendar dates")
-        actual_purge = start_index - train_indices[-1] - 1
-        if (
-            type(item.get("actual_purge_trading_days")) is not int
-            or item.get("actual_purge_trading_days") != actual_purge
-            or actual_purge < 60
-        ):
-            raise CurrentRestatedResearchError("qualified fold does not prove 60 actual purge sessions")
-        actual_embargo = item.get("actual_embargo_trading_days")
-        if type(actual_embargo) is not int or actual_embargo < 5:
-            raise CurrentRestatedResearchError("qualified fold does not prove 5 embargo sessions")
-        if previous_test_end is None:
-            if item.get("embargo_verification_basis") != "public_direct_loader_verified_initial_fold_policy":
-                raise CurrentRestatedResearchError("first fold lacks the Direct-loader verified embargo basis")
-        else:
-            calendar_gap = start_index - previous_test_end - 1
-            if (
-                item.get("embargo_verification_basis") != "complete_verified_calendar_between_test_windows"
-                or actual_embargo != calendar_gap
-                or calendar_gap < 5
-            ):
-                raise CurrentRestatedResearchError("qualified fold embargo differs from full calendar dates")
-        previous_test_end = end_index
-        mature_count = item.get("mature_train_date_count")
-        test_count = item.get("test_date_count")
-        if (
-            type(mature_count) is not int
-            or mature_count < 125
-            or mature_count > len(train_indices)
-            or type(test_count) is not int
-            or test_count != len(test_indices)
-            or test_count < 63
-        ):
-            raise CurrentRestatedResearchError("qualified fold mature train/test counts are insufficient")
-        max_label_end = item.get("max_train_label_end_date")
-        if type(max_label_end) is not str or _strict_date(
-            max_label_end, "qualified_fold.max_train_label_end_date"
-        ) >= start_date:
-            raise CurrentRestatedResearchError("qualified fold train label reaches its test boundary")
-        if end_date < start_date:
-            raise CurrentRestatedResearchError("qualified fold date bounds are reversed")
-
-    grouped_raw: dict[str, list[Mapping[str, Any]]] = {}
-    for row in raw_fold_rows:
-        if not isinstance(row, Mapping) or not isinstance(row.get("fold_id"), str):
-            raise CurrentRestatedResearchError("fit audit fold row is malformed")
-        grouped_raw.setdefault(str(row["fold_id"]), []).append(row)
-    if set(grouped_raw) != set(qualified_by_id):
-        raise CurrentRestatedResearchError("fit audit fold qualification does not cover every fitted fold")
-    for fold_id, rows in grouped_raw.items():
-        qualified = qualified_by_id[fold_id]
-        for row in rows:
-            if (
-                row.get("label_head") != "benchmark_excess_return_bp"
-                or row.get("preprocessing_fit_scope") != "fold-local-training-rows-only"
-                or row.get("purge_trading_days") != 60
-                or row.get("embargo_trading_days") != 5
-                or row.get("training_mature_date_count") != qualified.get("mature_train_date_count")
-                or row.get("test_date_count") != qualified.get("test_date_count")
-            ):
-                raise CurrentRestatedResearchError("fitted fold audit disagrees with actual qualification")
+def _validate_verified_current_restated_fold_qualification(audit: Mapping[str, Any], *, expected_direct_manifest_sha256: str, expected_direct_event_date_calendar_sha256: str | None=None) -> None:
+    return _validate_verified_current_restated_fold_qualification_impl(audit, expected_direct_manifest_sha256=expected_direct_manifest_sha256, expected_direct_event_date_calendar_sha256=expected_direct_event_date_calendar_sha256, ports=_model_validation_ports())
 
 
 def _verify_model_fit_clocks(manifest: Mapping[str, Any], audit: Mapping[str, Any]) -> None:
-    fit_cutoff = _aware_iso(str(manifest.get("training_as_of")), "manifest.training_as_of")
-    audit_cutoff = _aware_iso(str(audit.get("training_as_of")), "fit_audit.training_as_of")
-    fit_completed = _aware_iso(str(manifest.get("fit_completed_at")), "manifest.fit_completed_at")
-    model_available = _aware_iso(str(manifest.get("model_available_at")), "manifest.model_available_at")
-    if audit_cutoff != fit_cutoff or fit_completed < fit_cutoff or model_available != fit_completed:
-        raise CurrentRestatedResearchError("manifest and audit fit clocks are inconsistent")
-    execution = manifest.get("fit_execution")
-    if not isinstance(execution, dict):
-        raise CurrentRestatedResearchError("fit execution receipt is missing")
-    if (
-        execution.get("fit_cutoff") != fit_cutoff.isoformat()
-        or execution.get("started_or_frozen_at") != fit_cutoff.isoformat()
-    ):
-        raise CurrentRestatedResearchError("fit execution receipt clock differs from the fit cutoff")
-    process_id = execution.get("process_id")
-    argv = execution.get("argv")
-    if isinstance(process_id, bool) or not isinstance(process_id, int) or process_id <= 0:
-        raise CurrentRestatedResearchError("fit process identity is invalid")
-    if not isinstance(argv, list) or any(not isinstance(item, str) for item in argv):
-        raise CurrentRestatedResearchError("fit invocation receipt is invalid")
+    return _verify_model_fit_clocks_impl(manifest, audit, ports=_model_validation_ports())
 
 
 def _verify_input_file_pin(pin: CurrentRestatedInputFilePin) -> dict[str, Any]:
@@ -5548,22 +4801,7 @@ def _read_verified_current_vector(path: Path, descriptor: Mapping[str, Any]) -> 
 
 def _normalize_code_pins(value: Any) -> Mapping[str, str]:
     pins = _mapping(value, "code_pins")
-    expected = {
-        "ml_module/current_restated_research_bridge.py",
-        "ml_module/allocation_training_service.py",
-        "ml_module/historical_feature_builder.py",
-        "ml_module/feature_registry.py",
-        "ml_module/model_artifact_loader.py",
-        "data_module/ml_daily_price_revision_gate.py",
-        "data_module/portfolio_ml_current_restated_outcome_store.py",
-        "data_module/ml_pit_year_shard_exporter.py",
-        "data_module/portfolio_ml_dataset_assembler.py",
-        "data_module/ml_historical_snapshot_provider.py",
-        "data_module/ml_price_availability_contract.py",
-        "data_module/portfolio_ml_direct_numeric_store.py",
-        "data_module/ml_research_direct_ooc_adapter.py",
-        "scripts/train_bounded_restated_research.py",
-    }
+    expected = set(_CURRENT_RESTATED_TRAINING_SOURCE_PATHS)
     if set(pins) != expected:
         raise CurrentRestatedResearchError("training code pin inventory is incomplete")
     normalized: dict[str, str] = {}
@@ -5572,12 +4810,6 @@ def _normalize_code_pins(value: Any) -> Mapping[str, str]:
     return MappingProxyType(normalized)
 
 
-def _plain_sha256(value: Any, field: str) -> str:
-    if isinstance(value, str) and value.startswith("sha256:"):
-        value = value[7:]
-    if not isinstance(value, str) or len(value) != 64 or any(char not in "0123456789abcdef" for char in value):
-        raise CurrentRestatedResearchError(f"{field} must be a lowercase SHA-256")
-    return value
 
 
 def _sha256_file(path: Path) -> str:

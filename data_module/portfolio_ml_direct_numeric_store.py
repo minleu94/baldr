@@ -59,6 +59,43 @@ from data_module.ml_direct_shared_block_resolver import (
     resolve_direct_year_artifact_paths,
 )
 from ml_module.allocation_training_service import AllocationTrainingSample
+from data_module.portfolio_ml_direct_module_custody import (
+    _loaded_module_for_path as _loaded_module_for_path,
+    _loaded_module_index,
+    _loaded_module_snapshot_matches,
+)
+
+from data_module.portfolio_ml_direct_custody import (
+    DirectCustodyPorts,
+    _is_direct_lock_violation as _is_direct_lock_violation,
+    _os_error_details as _os_error_details,
+    _probe_direct_lock_file_impl,
+    inspect_direct_checkpoint_provenance_impl,
+    inspect_direct_heavy_chain_custody_impl,
+)
+
+from data_module.portfolio_ml_direct_year_writer import (
+    _DirectYearWriter as _DirectYearWriter,
+    _OFFICIAL_TRADE_RESTRICTION_HALT as _OFFICIAL_TRADE_RESTRICTION_HALT,
+    _OFFICIAL_TRADE_RESTRICTION_RESUME as _OFFICIAL_TRADE_RESTRICTION_RESUME,
+    _PRICE_CLOSE_FEATURE_ID as _PRICE_CLOSE_FEATURE_ID,
+    _PRICE_OPEN_FEATURE_ID as _PRICE_OPEN_FEATURE_ID,
+    _PRICE_VOLUME_FEATURE_ID as _PRICE_VOLUME_FEATURE_ID,
+    _RULE_MA20_FEATURE_ID as _RULE_MA20_FEATURE_ID,
+    _SHA256_PREFIX as _SHA256_PREFIX,
+    _TRADE_RESTRICTION_STATUS_UNKNOWN as _TRADE_RESTRICTION_STATUS_UNKNOWN,
+    _VOLUME_WINDOW_SIZE as _VOLUME_WINDOW_SIZE,
+    _VolumeHistoryCarryValue as _VolumeHistoryCarryValue,
+    _canonical_json as _canonical_json,
+    _canonical_volume_event_at as _canonical_volume_event_at,
+    _eligible_current_int as _eligible_current_int,
+    _eligible_current_scale as _eligible_current_scale,
+    _official_trade_restriction_status as _official_trade_restriction_status,
+    _relative_score_bp as _relative_score_bp,
+    _require_nonnegative_volume as _require_nonnegative_volume,
+    _sha256_json as _sha256_json,
+    _volume_event_datetime as _volume_event_datetime,
+)
 
 
 DIRECT_SCHEMA_VERSION = "portfolio-ml-direct-numeric.v4"
@@ -87,17 +124,7 @@ DIRECT_REPLAY_VOLUME_POLICY_VERSION = (
 DIRECT_LABEL_CONTRACT_VERSION = "direct-numeric-label-contract.v1"
 _TAIPEI = ZoneInfo("Asia/Taipei")
 _DECISION_TIME = time(hour=8, minute=30)
-_SHA256_PREFIX = "sha256:"
 _REPLAY_SOURCE_SCHEMA_VERSION = "portfolio-ml-replay-source.v1"
-_PRICE_OPEN_FEATURE_ID = "daily_prices.開盤價"
-_PRICE_CLOSE_FEATURE_ID = "daily_prices.收盤價"
-_PRICE_VOLUME_FEATURE_ID = "daily_prices.成交股數"
-_RULE_MA20_FEATURE_ID = "technical_indicators.MA20"
-_OFFICIAL_TRADE_RESTRICTION_HALT = "trading_halt"
-_OFFICIAL_TRADE_RESTRICTION_RESUME = "trading_resume"
-_TRADE_RESTRICTION_STATUS_UNKNOWN = (
-    "unknown_no_official_restriction_timeline"
-)
 # Windows Defender/indexers may briefly hold a heartbeat, checkpoint, or
 # annual staging directory.  Keep the retry bounded, but long enough to cover
 # a normal scan window; custody validation still fails closed after exhaustion.
@@ -106,7 +133,6 @@ _ATOMIC_REPLACE_RETRY_DELAY_SECONDS = 0.5
 _DISCOVERY_PROGRESS_INTERVAL = 100_000
 _DISCOVERY_PROGRESS_CHECK_INTERVAL = 4_096
 _DISCOVERY_PROGRESS_MAX_SILENCE_NS = 30 * 1_000_000_000
-_VOLUME_WINDOW_SIZE = 20
 _CARRY_METADATA_KEY = "__carry_schema_version__"
 
 
@@ -124,7 +150,12 @@ class DirectCheckpointProvenanceError(ValueError):
 # artifact writer to be mixed into an existing run.
 _DIRECT_COMPUTATION_DEPENDENCY_RELATIVE_PATHS = (
     "data_module/portfolio_ml_direct_numeric_store.py",
+    "data_module/portfolio_ml_direct_module_custody.py",
+    "data_module/portfolio_ml_direct_year_writer.py",
+    "data_module/portfolio_ml_direct_custody.py",
     "data_module/portfolio_ml_dataset_assembler.py",
+    "data_module/portfolio_ml_dataset_models.py",
+    "data_module/portfolio_ml_dataset_label_math.py",
     "data_module/portfolio_ml_out_of_core_store.py",
     "data_module/ml_storage_capacity.py",
     "data_module/ml_pit_shared_block_resolver.py",
@@ -302,47 +333,49 @@ class _Discovery:
     source_content_hash: str
 
 
-def _official_trade_restriction_status(
-    events: Sequence[Any],
-    *,
-    decision_at: datetime,
-    timeline_present: bool,
-) -> str:
-    """Return an as-of execution status without using future visibility.
-
-    A halt/resume event whose effective time has passed but whose official
-    availability is still in the future makes the state unknowable at the
-    decision timestamp.  That case is deliberately not treated as tradable.
-    """
-
-    if not timeline_present:
-        return _TRADE_RESTRICTION_STATUS_UNKNOWN
-    visible: list[Any] = []
-    for event in events:
-        if event.revision_availability_ambiguous:
-            if event.effective_at <= decision_at:
-                return "unknown_official_restriction_revision"
-            continue
-        if event.effective_at > decision_at:
-            continue
-        if event.available_at > decision_at:
-            return "unknown_official_restriction_availability"
-        visible.append(event)
-    if not visible:
-        return "officially_tradable"
-    latest = max(
-        visible,
-        key=lambda event: (
-            event.effective_at,
-            event.available_at,
-            event.event_id,
-        ),
+def _direct_custody_ports() -> DirectCustodyPorts:
+    return DirectCustodyPorts(
+        DIRECT_CHECKPOINT_PROVENANCE_RECOVERY_SCHEMA_VERSION=DIRECT_CHECKPOINT_PROVENANCE_RECOVERY_SCHEMA_VERSION,
+        DIRECT_LOCK_CUSTODY_INSPECTION_SCHEMA_VERSION=DIRECT_LOCK_CUSTODY_INSPECTION_SCHEMA_VERSION,
+        _classify_direct_checkpoint_provenance=_classify_direct_checkpoint_provenance,
+        _direct_computation_dependency_payload=_direct_computation_dependency_payload,
+        _file_sha256=_file_sha256,
+        _inspect_direct_owner_metadata=_inspect_direct_owner_metadata,
+        _inspect_direct_process_custody=_inspect_direct_process_custody,
+        _is_direct_lock_violation=_is_direct_lock_violation,
+        _os_error_details=_os_error_details,
+        _probe_direct_lock_file=_probe_direct_lock_file,
+        _read_json=_read_json,
+        _sha256_json=_sha256_json,
+        _stable_direct_computation_identity_payload=_stable_direct_computation_identity_payload,
+        inspect_direct_heavy_chain_custody=inspect_direct_heavy_chain_custody,
     )
-    if latest.event_type == _OFFICIAL_TRADE_RESTRICTION_HALT:
-        return "officially_blocked"
-    if latest.event_type == _OFFICIAL_TRADE_RESTRICTION_RESUME:
-        return "officially_tradable"
-    return "unknown_official_restriction_event"
+
+
+def inspect_direct_checkpoint_provenance(
+    store_root: Path,
+    *,
+    current_computation_dependencies: Mapping[str, Any] | None = None,
+    maintenance_output_dir: Path | None = None,
+) -> dict[str, Any]:
+    """唯讀分類 checkpoint，並產生不回填舊證據的復原計畫。"""
+    return inspect_direct_checkpoint_provenance_impl(
+        store_root, current_computation_dependencies=current_computation_dependencies,
+        maintenance_output_dir=maintenance_output_dir, ports=_direct_custody_ports(),
+    )
+
+
+def inspect_direct_heavy_chain_custody(
+    store_root: Path, *, maintenance_output_dir: Path | None = None,
+) -> dict[str, Any]:
+    """唯讀檢查 heavy-chain lock，保留作業系統錯誤及檢查狀態。"""
+    return inspect_direct_heavy_chain_custody_impl(
+        store_root, maintenance_output_dir=maintenance_output_dir, ports=_direct_custody_ports(),
+    )
+
+
+def _probe_direct_lock_file(path: Path) -> dict[str, Any]:
+    return _probe_direct_lock_file_impl(path, ports=_direct_custody_ports())
 
 
 class PortfolioMLDirectNumericStoreBuilder:
@@ -1965,12 +1998,6 @@ class PortfolioMLDirectNumericStoreBuilder:
             raise
 
 
-@dataclass(frozen=True)
-class _VolumeHistoryCarryValue:
-    """跨年度 replay volume carry 的單一 bounded event。"""
-
-    price_event_at: str
-    volume_shares: int
 
 
 class _DirectWriterRegistry:
@@ -2019,493 +2046,6 @@ class _DirectWriterRegistry:
         return self.writer
 
 
-class _DirectYearWriter:
-    def __init__(
-        self,
-        *,
-        staging: Path,
-        year: int,
-        year_ordinal: int,
-        feature_ids: tuple[str, ...],
-        feature_scales: tuple[int, ...],
-        horizons: tuple[int, ...],
-        trade_restriction_events_by_symbol: Mapping[
-            str, Sequence[Any]
-        ],
-        trade_restriction_timeline_present: bool,
-        batch_size: int,
-        initial_volume_history: Mapping[
-            str, Sequence[tuple[str, int]]
-        ] | None = None,
-        seed_cutoff: datetime | None = None,
-    ) -> None:
-        self.year = year
-        self.year_ordinal = year_ordinal
-        self.feature_ids = feature_ids
-        self.feature_scales = feature_scales
-        self.feature_position = {
-            feature_id: index
-            for index, feature_id in enumerate(feature_ids)
-        }
-        self.horizons = horizons
-        self.trade_restriction_events_by_symbol = (
-            trade_restriction_events_by_symbol
-        )
-        self.trade_restriction_timeline_present = (
-            trade_restriction_timeline_present
-        )
-        self.horizon_position = {
-            horizon: index for index, horizon in enumerate(horizons)
-        }
-        self.batch_size = batch_size
-        self.values_path = staging / "features.values.i64"
-        self.masks_path = staging / "features.masks.u8"
-        self.targets_path = staging / "targets.i32"
-        self.labels_path = staging / "labels.i32"
-        self.label_masks_path = staging / "labels.masks.u8"
-        self.rows_path = staging / "rows.sqlite"
-        self.replay_source_path = staging / "replay_source.sqlite"
-        self._values = self.values_path.open("wb")
-        self._masks = self.masks_path.open("wb")
-        self._targets = self.targets_path.open("wb")
-        self._labels = self.labels_path.open("wb")
-        self._label_masks = self.label_masks_path.open("wb")
-        self._rows = sqlite3.connect(self.rows_path)
-        self._rows.executescript(
-            """
-            CREATE TABLE rows (
-                local_row_index INTEGER PRIMARY KEY,
-                row_id TEXT NOT NULL UNIQUE,
-                decision_at TEXT NOT NULL,
-                decision_date TEXT NOT NULL,
-                symbol TEXT NOT NULL,
-                portfolio_state_hash TEXT NOT NULL,
-                target_available_at TEXT NOT NULL,
-                max_label_available_at TEXT NOT NULL,
-                max_horizon_end_date TEXT NOT NULL,
-                sample_hash TEXT NOT NULL
-            );
-            CREATE INDEX idx_rows_decision
-                ON rows(decision_date, local_row_index);
-            """
-        )
-        self._replay_source = sqlite3.connect(self.replay_source_path)
-        self._replay_source.executescript(
-            """
-            CREATE TABLE replay_source (
-                local_row_index INTEGER PRIMARY KEY,
-                decision_at TEXT NOT NULL,
-                decision_date TEXT NOT NULL,
-                symbol TEXT NOT NULL,
-                sector_id TEXT,
-                price_event_at TEXT,
-                price_available_at TEXT,
-                open_int INTEGER,
-                open_scale INTEGER,
-                close_int INTEGER,
-                close_scale INTEGER,
-                volume_shares INTEGER,
-                median_volume_20d_shares INTEGER,
-                rule_score_bp INTEGER,
-                trade_restriction_status TEXT NOT NULL,
-                source_values_hash TEXT NOT NULL
-            );
-            CREATE INDEX idx_replay_source_decision
-                ON replay_source(decision_date, local_row_index);
-            CREATE INDEX idx_replay_source_price_event
-                ON replay_source(price_event_at, symbol);
-            """
-        )
-        self._row_batch: list[tuple[object, ...]] = []
-        self._replay_source_batch: list[tuple[object, ...]] = []
-        self._volume_history: dict[str, deque[tuple[str, int]]] = {}
-        self._volume_event_keys: dict[str, set[str]] = {}
-        self._seed_cutoff = seed_cutoff
-        self.volume_history_seed_event_count = 0
-        self.volume_history_duplicate_event_count = 0
-        self.volume_history_future_event_count = 0
-        self.volume_history_invalid_event_count = 0
-        self.volume_history_invalid_volume_count = 0
-        if initial_volume_history:
-            self._load_initial_volume_history(initial_volume_history)
-        self._decision_at_cache: dict[str, datetime] = {}
-        self.row_count = 0
-        self.unknown_trade_restriction_count = 0
-        self.observed_counts: np.ndarray[Any, Any] = np.zeros(
-            len(feature_ids),
-            dtype=np.int64,
-        )
-        self._closed = False
-
-    def _load_initial_volume_history(
-        self,
-        initial_volume_history: Mapping[str, Sequence[tuple[str, int]]],
-    ) -> None:
-        """載入上一年度最多 20 個事件，並拒絕未來 seed。"""
-
-        for raw_symbol, raw_events in initial_volume_history.items():
-            symbol = str(raw_symbol)
-            if not symbol:
-                raise ValueError("volume carry symbol must be non-empty")
-            if len(raw_events) > _VOLUME_WINDOW_SIZE:
-                raise ValueError("volume carry exceeds bounded 20-event window")
-            history: deque[tuple[str, int]] = deque(
-                maxlen=_VOLUME_WINDOW_SIZE
-            )
-            event_keys: set[str] = set()
-            for raw_event_at, raw_volume in raw_events:
-                event_at = _canonical_volume_event_at(raw_event_at)
-                if event_at in event_keys:
-                    raise ValueError(
-                        "volume carry contains duplicate price event"
-                    )
-                volume = _require_nonnegative_volume(raw_volume)
-                if (
-                    self._seed_cutoff is not None
-                    and _volume_event_datetime(event_at) >= self._seed_cutoff
-                ):
-                    raise ValueError(
-                        "volume carry contains event at or after year seed cutoff"
-                    )
-                history.append((event_at, volume))
-                event_keys.add(event_at)
-            self._volume_history[symbol] = history
-            self._volume_event_keys[symbol] = event_keys
-            self.volume_history_seed_event_count += len(history)
-
-    def volume_history_carry(
-        self,
-    ) -> dict[str, dict[str, _VolumeHistoryCarryValue]]:
-        """匯出 bounded carry；順序與內容可重現且不含當年未來事件。"""
-
-        return {
-            symbol: {
-                event_at: _VolumeHistoryCarryValue(
-                    price_event_at=event_at,
-                    volume_shares=volume,
-                )
-                for event_at, volume in history
-            }
-            for symbol, history in sorted(self._volume_history.items())
-            if history
-        }
-
-    @property
-    def volume_history_event_count(self) -> int:
-        return sum(len(history) for history in self._volume_history.values())
-
-    @property
-    def volume_history_max_event_count_per_symbol(self) -> int:
-        """回傳單一 symbol 的最大 bounded window 長度。"""
-
-        return max(
-            (len(history) for history in self._volume_history.values()),
-            default=0,
-        )
-
-    def write_sample(self, sample: AllocationTrainingSample) -> None:
-        self.write_sample_with_context(
-            sample,
-            sector_id=None,
-            stock_current={},
-        )
-
-    def write_sample_with_context(
-        self,
-        sample: AllocationTrainingSample,
-        *,
-        sector_id: str | None,
-        stock_current: Mapping[str, Any],
-    ) -> None:
-        row = sample.row
-        if int(row.decision_at[:4]) != self.year:
-            raise ValueError("direct writer sample year mismatch")
-        features = {
-            feature.feature_id: feature for feature in row.features
-        }
-        if set(features) != set(self.feature_ids):
-            raise ValueError("direct sample feature registry mismatch")
-        values: np.ndarray[Any, Any] = np.zeros(
-            len(self.feature_ids), dtype="<i8"
-        )
-        masks: np.ndarray[Any, Any] = np.ones(
-            len(self.feature_ids), dtype="u1"
-        )
-        for feature_id, position in self.feature_position.items():
-            feature = features[feature_id]
-            if feature.scale != self.feature_scales[position]:
-                raise ValueError("direct sample feature scale drift")
-            if feature.observed:
-                assert feature.value_int is not None
-                store_module._require_int_range(
-                    feature.value_int,
-                    dtype=store_module.VALUE_DTYPE,
-                    field_name=feature_id,
-                )
-                values[position] = feature.value_int
-                masks[position] = 0
-                self.observed_counts[position] += 1
-        targets = row.targets
-        if targets is None:
-            raise ValueError("direct formal sample requires targets")
-        symbol = row.symbol
-        target_values = np.asarray(
-            (
-                dict(targets.target_weights.positions_bp).get(symbol, 0),
-                dict(targets.delta_weights_bp).get(symbol, 0),
-                dict(targets.risk_contributions_bp).get(symbol, 0),
-                targets.risky_budget_bp,
-                targets.cash_bp,
-                int(targets.rebalance_worthwhile),
-            ),
-            dtype="<i4",
-        )
-        labels: np.ndarray[Any, Any] = np.zeros(
-            len(self.horizons) * len(store_module.LABEL_FIELDS),
-            dtype="<i4",
-        )
-        label_masks: np.ndarray[Any, Any] = np.ones(
-            len(labels), dtype="u1"
-        )
-        labels_by_horizon = {
-            label.horizon_trading_days: label
-            for label in sample.horizon_labels
-        }
-        if set(labels_by_horizon) != set(self.horizons):
-            raise ValueError("direct sample horizon labels mismatch")
-        max_available_at = ""
-        max_horizon_end = ""
-        for horizon, horizon_position in self.horizon_position.items():
-            label = labels_by_horizon[horizon]
-            max_available_at = max(max_available_at, label.available_at)
-            max_horizon_end = max(
-                max_horizon_end,
-                label.horizon_end_date,
-            )
-            start = horizon_position * len(store_module.LABEL_FIELDS)
-            sector_value = (
-                0
-                if label.sector_excess_return_bp is None
-                else label.sector_excess_return_bp
-            )
-            labels[start : start + len(store_module.LABEL_FIELDS)] = (
-                label.benchmark_excess_return_bp,
-                sector_value,
-                int(label.downside_observed),
-                label.mae_bp,
-                label.mfe_bp,
-                label.realized_volatility_bp,
-                label.max_drawdown_bp,
-                label.tail_loss_bp,
-                int(label.fill_feasible_observed),
-            )
-            label_masks[
-                start : start + len(store_module.LABEL_FIELDS)
-            ] = 0
-            if label.sector_excess_return_bp is None:
-                label_masks[start + 1] = 1
-        self._values.write(values.tobytes(order="C"))
-        self._masks.write(masks.tobytes(order="C"))
-        self._targets.write(target_values.tobytes(order="C"))
-        self._labels.write(labels.tobytes(order="C"))
-        self._label_masks.write(label_masks.tobytes(order="C"))
-        self._row_batch.append(
-            (
-                self.row_count,
-                row.row_id,
-                row.decision_at,
-                row.decision_at[:10],
-                row.symbol,
-                row.portfolio_state.state_hash,
-                targets.available_at,
-                max_available_at,
-                max_horizon_end,
-                _sha256_json(asdict(sample)),
-            )
-        )
-        replay_values = self._replay_values(
-            symbol=symbol,
-            decision_at=row.decision_at,
-            stock_current=stock_current,
-        )
-        self._replay_source_batch.append(
-            (
-                self.row_count,
-                row.decision_at,
-                row.decision_at[:10],
-                symbol,
-                sector_id,
-                replay_values["price_event_at"],
-                replay_values["price_available_at"],
-                replay_values["open_int"],
-                replay_values["open_scale"],
-                replay_values["close_int"],
-                replay_values["close_scale"],
-                replay_values["volume_shares"],
-                replay_values["median_volume_20d_shares"],
-                replay_values["rule_score_bp"],
-                replay_values["trade_restriction_status"],
-                replay_values["source_values_hash"],
-            )
-        )
-        self.row_count += 1
-        if len(self._row_batch) >= self.batch_size:
-            self._flush_rows()
-
-    def _replay_values(
-        self,
-        *,
-        symbol: str,
-        decision_at: str,
-        stock_current: Mapping[str, Any],
-    ) -> dict[str, object]:
-        open_value = stock_current.get(_PRICE_OPEN_FEATURE_ID)
-        close_value = stock_current.get(_PRICE_CLOSE_FEATURE_ID)
-        volume_value = stock_current.get(_PRICE_VOLUME_FEATURE_ID)
-        ma20_value = stock_current.get(_RULE_MA20_FEATURE_ID)
-        price_values = tuple(
-            value
-            for value in (open_value, close_value, volume_value)
-            if value is not None
-        )
-        price_event_at = (
-            max(str(value.event_at) for value in price_values)
-            if price_values
-            else None
-        )
-        price_available_at = (
-            max(str(value.available_at) for value in price_values)
-            if price_values
-            else None
-        )
-        volume_shares = _eligible_current_int(volume_value)
-        decision_datetime = self._decision_at_cache.get(decision_at)
-        if decision_datetime is None:
-            decision_datetime = legacy._available_datetime(
-                decision_at,
-                field_name="direct replay decision_at",
-            )
-            self._decision_at_cache[decision_at] = decision_datetime
-        history = self._volume_history.setdefault(symbol, deque(maxlen=20))
-        event_keys = self._volume_event_keys.setdefault(symbol, set())
-        if price_event_at is not None and volume_shares is not None:
-            if volume_shares < 0:
-                self.volume_history_invalid_volume_count += 1
-            else:
-                try:
-                    event_key = _canonical_volume_event_at(price_event_at)
-                    event_datetime = _volume_event_datetime(event_key)
-                    available_datetime = (
-                        _volume_event_datetime(
-                            _canonical_volume_event_at(price_available_at)
-                        )
-                        if price_available_at is not None
-                        else event_datetime
-                    )
-                except ValueError:
-                    self.volume_history_invalid_event_count += 1
-                else:
-                    if (
-                        event_datetime >= decision_datetime
-                        or available_datetime >= decision_datetime
-                    ):
-                        self.volume_history_future_event_count += 1
-                    elif event_key in event_keys:
-                        self.volume_history_duplicate_event_count += 1
-                    else:
-                        if len(history) >= _VOLUME_WINDOW_SIZE:
-                            evicted_event_at, _ = history.popleft()
-                            event_keys.discard(evicted_event_at)
-                        history.append((event_key, volume_shares))
-                        event_keys.add(event_key)
-        median_volume = None
-        if len(history) >= _VOLUME_WINDOW_SIZE:
-            ordered = sorted(item[1] for item in history)
-            median_volume = (
-                ordered[9] + ordered[10]
-            ) // 2
-        open_int = _eligible_current_int(open_value)
-        close_int = _eligible_current_int(close_value)
-        open_scale = _eligible_current_scale(open_value)
-        close_scale = _eligible_current_scale(close_value)
-        rule_score_bp = _relative_score_bp(close_value, ma20_value)
-        trade_restriction_status = _official_trade_restriction_status(
-            self.trade_restriction_events_by_symbol.get(symbol, ()),
-            decision_at=decision_datetime,
-            timeline_present=self.trade_restriction_timeline_present,
-        )
-        if trade_restriction_status.startswith("unknown_"):
-            self.unknown_trade_restriction_count += 1
-        hashes = sorted(
-            str(value.source_value_hash)
-            for value in (
-                open_value,
-                close_value,
-                volume_value,
-                ma20_value,
-            )
-            if value is not None
-        )
-        return {
-            "price_event_at": price_event_at,
-            "price_available_at": price_available_at,
-            "open_int": open_int,
-            "open_scale": open_scale,
-            "close_int": close_int,
-            "close_scale": close_scale,
-            "volume_shares": volume_shares,
-            "median_volume_20d_shares": median_volume,
-            "rule_score_bp": rule_score_bp,
-            "trade_restriction_status": trade_restriction_status,
-            "source_values_hash": _sha256_json(hashes),
-        }
-
-    def _flush_rows(self) -> None:
-        self._rows.executemany(
-            """
-            INSERT INTO rows(
-                local_row_index, row_id, decision_at, decision_date, symbol,
-                portfolio_state_hash, target_available_at,
-                max_label_available_at, max_horizon_end_date, sample_hash
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            self._row_batch,
-        )
-        self._rows.commit()
-        self._row_batch.clear()
-        self._replay_source.executemany(
-            """
-            INSERT INTO replay_source(
-                local_row_index, decision_at, decision_date, symbol,
-                sector_id, price_event_at, price_available_at,
-                open_int, open_scale, close_int, close_scale,
-                volume_shares, median_volume_20d_shares, rule_score_bp,
-                trade_restriction_status, source_values_hash
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            self._replay_source_batch,
-        )
-        self._replay_source.commit()
-        self._replay_source_batch.clear()
-
-    def close(self) -> None:
-        if self._closed:
-            return
-        if self._row_batch:
-            self._flush_rows()
-        self._rows.close()
-        self._replay_source.close()
-        for stream in (
-            self._values,
-            self._masks,
-            self._targets,
-            self._labels,
-            self._label_masks,
-        ):
-            stream.flush()
-            os.fsync(stream.fileno())
-            stream.close()
-        self._closed = True
 
 
 def _discovery_cache_identity(
@@ -3822,82 +3362,16 @@ def _volume_history_from_carry(
     return result
 
 
-def _canonical_volume_event_at(value: object) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError("volume price_event_at must be a timestamp")
-    return legacy._available_datetime(
-        value.strip(),
-        field_name="direct replay volume price_event_at",
-    ).isoformat()
 
 
-def _volume_event_datetime(value: object) -> datetime:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError("volume price_event_at must be a timestamp")
-    return legacy._available_datetime(
-        value.strip(),
-        field_name="direct replay volume price_event_at",
-    )
 
 
-def _require_nonnegative_volume(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError("volume_shares must be a non-negative integer")
-    if value < 0:
-        raise ValueError("volume_shares must be a non-negative integer")
-    return value
 
 
-def _eligible_current_int(value: object) -> int | None:
-    if value is None:
-        return None
-    if (
-        not bool(getattr(value, "formal_training_eligible", False))
-        or bool(getattr(value, "missing_mask", True))
-        or bool(getattr(value, "quality_blocked_mask", True))
-    ):
-        return None
-    raw = getattr(value, "value_int", None)
-    if raw is None:
-        return None
-    if isinstance(raw, bool) or not isinstance(raw, int):
-        raise TypeError("replay source value_int must be integer or null")
-    return raw
 
 
-def _eligible_current_scale(value: object) -> int | None:
-    if _eligible_current_int(value) is None:
-        return None
-    raw = getattr(value, "scale", None)
-    if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
-        raise TypeError("replay source scale must be positive integer")
-    return raw
 
 
-def _relative_score_bp(
-    numerator_value: object,
-    denominator_value: object,
-) -> int | None:
-    numerator_int = _eligible_current_int(numerator_value)
-    denominator_int = _eligible_current_int(denominator_value)
-    numerator_scale = _eligible_current_scale(numerator_value)
-    denominator_scale = _eligible_current_scale(denominator_value)
-    if (
-        numerator_int is None
-        or denominator_int is None
-        or numerator_scale is None
-        or denominator_scale is None
-        or denominator_int <= 0
-    ):
-        return None
-    numerator = Decimal(numerator_int) / Decimal(numerator_scale)
-    denominator = Decimal(denominator_int) / Decimal(denominator_scale)
-    return int(
-        (
-            (numerator / denominator - Decimal(1))
-            * Decimal(10_000)
-        ).quantize(Decimal("1"), rounding=ROUND_HALF_EVEN)
-    )
 
 
 def _load_checkpoint(
@@ -4005,546 +3479,14 @@ def _load_checkpoint(
     return payload
 
 
-def inspect_direct_checkpoint_provenance(
-    store_root: Path,
-    *,
-    current_computation_dependencies: Mapping[str, Any] | None = None,
-    maintenance_output_dir: Path | None = None,
-) -> dict[str, Any]:
-    """只讀分類 Direct checkpoints 並產生安全復原計畫。
-
-    Legacy checkpoint 的缺件不能由目前 process 重新計算後回填；這個
-    inspector 只保存檔案 hash 與分類，讓 owner 決定是否另開新的 run identity。
-    """
-
-    root = Path(store_root).expanduser().resolve()
-    dependencies = (
-        _direct_computation_dependency_payload()
-        if current_computation_dependencies is None
-        else dict(current_computation_dependencies)
-    )
-    current_identity = _stable_direct_computation_identity_payload(
-        dependencies
-    )
-    current_identity_hash = _sha256_json(current_identity)
-    lock_custody = inspect_direct_heavy_chain_custody(
-        root,
-        maintenance_output_dir=maintenance_output_dir,
-    )
-    runs_root = root / "runs"
-    records: list[dict[str, Any]] = []
-    if runs_root.is_dir():
-        run_directories = sorted(
-            (
-                path
-                for path in runs_root.iterdir()
-                if path.is_dir() and not path.is_symlink()
-            ),
-            key=lambda path: path.name,
-        )
-    else:
-        run_directories = []
-
-    for run_directory in run_directories:
-        checkpoint_path = run_directory / "checkpoint.json"
-        record: dict[str, Any] = {
-            "run_id": run_directory.name,
-            "checkpoint_path": str(checkpoint_path),
-            "checkpoint_file_hash": None,
-            "checkpoint_complete": None,
-            "completed_year_count": None,
-            "manifest_path": str(run_directory / "manifest.json"),
-            "manifest_present": False,
-            "manifest_file_hash": None,
-            "manifest_status": None,
-            "manifest_hash_valid": None,
-            "manifest_custody_valid": None,
-            "manifest_computation_identity_hash": None,
-            "checkpoint_provenance_valid": False,
-            "checkpoint_resume_allowed": False,
-            "resume_allowed": False,
-            "full_resume_classification": "checkpoint_not_verified",
-            "provenance_classification": "checkpoint_missing",
-            "recovery_disposition": (
-                "preserve_run_and_do_not_infer_checkpoint_provenance"
-            ),
-        }
-        if not checkpoint_path.is_file():
-            records.append(record)
-            continue
-        try:
-            record["checkpoint_file_hash"] = _file_sha256(checkpoint_path)
-            payload = _read_json(checkpoint_path)
-        except (
-            OSError,
-            UnicodeError,
-            TypeError,
-            ValueError,
-            json.JSONDecodeError,
-        ) as exc:
-            record["provenance_classification"] = "checkpoint_unreadable"
-            record["recovery_disposition"] = (
-                "preserve_bytes_and_require_owner_review"
-            )
-            record["diagnostic"] = type(exc).__name__
-            records.append(record)
-            continue
-
-        record["checkpoint_complete"] = payload.get("complete") is True
-        completed_years = payload.get("completed_years")
-        if isinstance(completed_years, list):
-            record["completed_year_count"] = len(completed_years)
-        manifest_path = run_directory / "manifest.json"
-        if manifest_path.is_file():
-            record["manifest_present"] = True
-            try:
-                record["manifest_file_hash"] = _file_sha256(manifest_path)
-            except (OSError, UnicodeError) as exc:
-                record["manifest_hash_valid"] = False
-                record["manifest_custody_valid"] = False
-                record["manifest_diagnostic"] = type(exc).__name__
-            else:
-                try:
-                    manifest = _read_json(manifest_path)
-                except (
-                    OSError,
-                    UnicodeError,
-                    TypeError,
-                    ValueError,
-                    json.JSONDecodeError,
-                ) as exc:
-                    record["manifest_hash_valid"] = False
-                    record["manifest_custody_valid"] = False
-                    record["manifest_diagnostic"] = type(exc).__name__
-                else:
-                    manifest_hash = manifest.get("manifest_hash")
-                    manifest_hash_valid = False
-                    if isinstance(manifest_hash, str):
-                        manifest_body = dict(manifest)
-                        manifest_body.pop("manifest_hash", None)
-                        manifest_hash_valid = (
-                            _sha256_json(manifest_body) == manifest_hash
-                        )
-                    record["manifest_hash_valid"] = manifest_hash_valid
-                    record["manifest_status"] = manifest.get("status")
-                    store_identity = manifest.get("store_identity")
-                    if isinstance(store_identity, Mapping):
-                        manifest_identity = store_identity.get(
-                            "computation_identity_hash"
-                        )
-                        if isinstance(manifest_identity, str):
-                            record["manifest_computation_identity_hash"] = (
-                                manifest_identity
-                            )
-                    checkpoint_identity = payload.get(
-                        "computation_identity_hash"
-                    )
-                    manifest_custody_valid = bool(
-                        manifest_hash_valid
-                        and manifest.get("schema_version")
-                        == store_module.STORE_SCHEMA_VERSION
-                        and manifest.get("status") == "complete"
-                        and manifest.get("run_id") == run_directory.name
-                        and isinstance(store_identity, Mapping)
-                        and store_identity.get("computation_identity_hash")
-                        == checkpoint_identity
-                    )
-                    if payload.get("complete") is True:
-                        manifest_custody_valid = bool(
-                            manifest_custody_valid
-                            and manifest_hash == payload.get("manifest_hash")
-                            and record["manifest_file_hash"]
-                            == payload.get("manifest_file_hash")
-                        )
-                    record["manifest_custody_valid"] = (
-                        manifest_custody_valid
-                    )
-
-        classification, resume_allowed, disposition = (
-            _classify_direct_checkpoint_provenance(
-                payload,
-                run_id=run_directory.name,
-                current_identity_hash=current_identity_hash,
-                current_computation_dependencies=dependencies,
-            )
-        )
-        record["checkpoint_provenance_classification"] = classification
-        record["checkpoint_provenance_valid"] = resume_allowed
-        record["checkpoint_resume_allowed"] = resume_allowed
-        full_resume_allowed = bool(resume_allowed)
-        full_resume_classification = "eligible_for_owner_reviewed_resume"
-        if full_resume_allowed:
-            if record["manifest_present"]:
-                full_resume_allowed = (
-                    record["manifest_custody_valid"] is True
-                )
-                if not full_resume_allowed:
-                    full_resume_classification = "manifest_custody_invalid"
-            elif payload.get("complete") is True:
-                full_resume_allowed = False
-                full_resume_classification = "completed_manifest_missing"
-        else:
-            full_resume_classification = "checkpoint_provenance_invalid"
-        record["resume_allowed"] = full_resume_allowed
-        record["full_resume_classification"] = full_resume_classification
-        if not full_resume_allowed and resume_allowed:
-            record["provenance_classification"] = (
-                "manifest_custody_invalid"
-            )
-            record["recovery_disposition"] = (
-                "preserve_checkpoint_and_manifest_bytes_and_require_owner_review"
-            )
-        else:
-            record["provenance_classification"] = classification
-            record["recovery_disposition"] = disposition
-        records.append(record)
-
-    counts: dict[str, int] = {}
-    for record in records:
-        classification = str(record["provenance_classification"])
-        counts[classification] = counts.get(classification, 0) + 1
-    if not records:
-        status = "no_checkpoint_found"
-    elif counts.get("legacy_missing_computation_provenance", 0):
-        status = "blocked_legacy_provenance"
-    elif counts.get("computation_identity_drift", 0):
-        status = "blocked_computation_identity_drift"
-    elif any(not bool(record["resume_allowed"]) for record in records):
-        status = "blocked_checkpoint_provenance"
-    else:
-        status = "ready_for_root_review"
-
-    body: dict[str, Any] = {
-        "schema_version": (
-            DIRECT_CHECKPOINT_PROVENANCE_RECOVERY_SCHEMA_VERSION
-        ),
-        "status": status,
-        "read_only": True,
-        "automatic_recovery_allowed": False,
-        "store_root": str(root),
-        "current_computation_identity_hash": current_identity_hash,
-        "current_computation_identity": current_identity,
-        "lock_custody": lock_custody,
-        "run_count": len(records),
-        "classification_counts": dict(sorted(counts.items())),
-        "runs": records,
-        "recovery_policy": {
-            "legacy_missing_computation_provenance": (
-                "retain exact checkpoint and any complete manifest as audit-only; "
-                "never attach the current hash"
-            ),
-            "computation_identity_drift": (
-                "stop and review the source change; never resume or replace the "
-                "stored identity with the current one"
-            ),
-            "resumable_current_identity": (
-                "only a checkpoint with self-consistent stable identity and "
-                "dependency custody may be considered after owner review"
-            ),
-            "new_run": (
-                "for legacy or drifted artifacts, run a fresh bounded Direct "
-                "build with the current stable identity after capacity and "
-                "process-custody review"
-            ),
-        },
-        "owner_review_requirements": [
-            "verify this plan and every checkpoint/manifest file hash",
-            "confirm no matching Direct/OOC/release process and no active heavy-chain owner",
-            "run a fresh current-contract Direct build in a new run identity",
-            "validate the new manifest and checkpoint stable identity before downstream OOC",
-            "keep formal_oos_allowed=false, production_alpha_bp=0, and broker_order_allowed=false",
-        ],
-    }
-    return {**body, "plan_hash": _sha256_json(body)}
 
 
-def inspect_direct_heavy_chain_custody(
-    store_root: Path,
-    *,
-    maintenance_output_dir: Path | None = None,
-) -> dict[str, Any]:
-    """唯讀檢查 heavy-chain lock，保留 probe stage 與 OS error 詳情。
-
-    ``_probe_locked_file`` 適合 execution-time fail-closed 判斷，但單一 bool
-    無法保留「真的取得 advisory lock 失敗」與「檔案讀取被拒」的證據。
-    Recovery plan 因此使用不建立或寫入檔案的 rb → advisory-lock probe，並將
-    ``errno``／``winerror`` 原樣保留；read-open denied 只分類為
-    ``inspection_permission_unknown``，不推論有 holder。
-    """
-
-    root = Path(store_root).expanduser().resolve()
-    release_root = next(
-        (
-            candidate
-            for candidate in (root, *root.parents)
-            if candidate.name.casefold() == "release_v4"
-        ),
-        None,
-    )
-    if release_root is None:
-        return {
-            "schema_version": DIRECT_LOCK_CUSTODY_INSPECTION_SCHEMA_VERSION,
-            "read_only": True,
-            "status": "inspection_permission_unknown",
-            "reason": "release_v4_root_unresolved",
-            "probe_mode": "rb_then_advisory_lock",
-            "canonical_lock": None,
-            "owner_metadata": None,
-            "maintenance_lock": None,
-            "handoff_gates": [],
-            "process_scan": _inspect_direct_process_custody(),
-        }
-
-    canonical_lock = release_root / ".ml_heavy_chain.lock"
-    if maintenance_output_dir is None:
-        maintenance_root = (
-            release_root / "portfolio_ml_direct_ooc_training_production_v4_v5"
-        )
-    else:
-        maintenance_root = Path(maintenance_output_dir).expanduser().resolve()
-    maintenance_lock = maintenance_root / ".ml_direct_chain_maintenance.lock"
-    gate_discovery_error: dict[str, Any] | None = None
-    try:
-        gate_paths = tuple(
-            sorted(
-                canonical_lock.parent.glob(
-                    f"{canonical_lock.name}.handoff.*.lock"
-                )
-            )
-        )
-    except OSError as exc:
-        gate_paths = ()
-        gate_discovery_error = _os_error_details(exc)
-    owner_metadata_path = Path(f"{canonical_lock}.owner.json")
-    owner_metadata = _inspect_direct_owner_metadata(
-        owner_metadata_path,
-        lock_path=canonical_lock,
-    )
-    process_scan = _inspect_direct_process_custody()
-    canonical_probe = _probe_direct_lock_file(canonical_lock)
-    maintenance_probe = _probe_direct_lock_file(maintenance_lock)
-    handoff_probes = [
-        _probe_direct_lock_file(path) for path in gate_paths
-    ]
-    all_probes = [canonical_probe, maintenance_probe, *handoff_probes]
-    statuses = {str(probe.get("status")) for probe in all_probes}
-    if "probe_file_changed" in statuses:
-        status = "probe_file_changed"
-    elif gate_discovery_error is not None:
-        status = "handoff_gate_enumeration_incomplete"
-    elif "lock_violation_observed" in statuses:
-        status = "active_lock_observed"
-    elif (
-        process_scan.get("status") == "matching_process_observed"
-        and owner_metadata.get("status") == "owner_process_verified"
-    ):
-        status = "owner_process_verified"
-    elif (
-        "inspection_permission_unknown" in statuses
-        or process_scan.get("status") == "inspection_permission_unknown"
-        or owner_metadata.get("status") == "inspection_permission_unknown"
-    ):
-        status = "inspection_permission_unknown"
-    elif canonical_probe.get("status") == "not_present":
-        status = "canonical_lock_not_present"
-    else:
-        status = "no_active_lock_observed"
-    return {
-        "schema_version": DIRECT_LOCK_CUSTODY_INSPECTION_SCHEMA_VERSION,
-        "read_only": True,
-        "status": status,
-        "probe_mode": "rb_then_advisory_lock",
-        "canonical_lock": canonical_probe,
-        "owner_metadata": owner_metadata,
-        "maintenance_lock": maintenance_probe,
-        "handoff_gate_count": len(handoff_probes),
-        "handoff_gates": handoff_probes,
-        "handoff_gate_discovery": {
-            "status": (
-                "incomplete"
-                if gate_discovery_error is not None
-                else "complete"
-            ),
-            "pattern": f"{canonical_lock.name}.handoff.*.lock",
-            "error": gate_discovery_error,
-        },
-        "process_scan": process_scan,
-    }
 
 
-def _os_error_details(exc: OSError) -> dict[str, Any]:
-    return {
-        "type": type(exc).__name__,
-        "errno": exc.errno,
-        "winerror": getattr(exc, "winerror", None),
-        "strerror": exc.strerror,
-    }
 
 
-def _probe_direct_lock_file(path: Path) -> dict[str, Any]:
-    """Probe an existing lock file without creating or mutating it."""
-
-    result: dict[str, Any] = {
-        "path": str(path),
-        "exists": path.is_file(),
-        "probe_stage": "existence",
-        "status": "not_present",
-        "file_hash_before": None,
-        "file_hash_after": None,
-        "bytes_unchanged": None,
-        "read_open": None,
-        "lock_acquired": None,
-        "errno": None,
-        "winerror": None,
-    }
-    if not result["exists"]:
-        return result
-    try:
-        result["file_hash_before"] = _file_sha256(path)
-    except OSError as exc:
-        details = _os_error_details(exc)
-        result.update(
-            {
-                "probe_stage": "hash_before",
-                "status": "inspection_permission_unknown",
-                "hash_before_error": details,
-                "errno": details["errno"],
-                "winerror": details["winerror"],
-            }
-        )
-        return result
-    try:
-        # Keep the descriptor read-only.  Windows msvcrt.locking accepts this
-        # for the one-byte advisory probe and it avoids turning a read-only
-        # diagnostics command into a write-permission test.
-        handle = path.open("rb")
-    except OSError as exc:
-        details = _os_error_details(exc)
-        result.update(
-            {
-                "probe_stage": "read_open",
-                "status": "inspection_permission_unknown",
-                "read_open": False,
-                "read_error": details,
-                "errno": details["errno"],
-                "winerror": details["winerror"],
-            }
-        )
-        return result
-    result["read_open"] = True
-    acquired = False
-    try:
-        handle.seek(0)
-        if os.name == "nt":
-            import msvcrt
-
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            flock = getattr(fcntl, "flock", None)
-            lock_ex = getattr(fcntl, "LOCK_EX", None)
-            lock_nb = getattr(fcntl, "LOCK_NB", None)
-            if (
-                not callable(flock)
-                or not isinstance(lock_ex, int)
-                or not isinstance(lock_nb, int)
-            ):
-                raise OSError("fcntl advisory locking is unavailable")
-            flock(handle.fileno(), lock_ex | lock_nb)
-        acquired = True
-        result.update(
-            {
-                "probe_stage": "advisory_lock",
-                "status": "free_observed",
-                "lock_acquired": True,
-            }
-        )
-    except OSError as exc:
-        details = _os_error_details(exc)
-        result.update(
-            {
-                "probe_stage": "advisory_lock",
-                "status": (
-                    "lock_violation_observed"
-                    if _is_direct_lock_violation(exc)
-                    else "inspection_permission_unknown"
-                ),
-                "lock_acquired": False,
-                "lock_error": details,
-                "errno": details["errno"],
-                "winerror": details["winerror"],
-            }
-        )
-    finally:
-        if acquired:
-            try:
-                handle.seek(0)
-                if os.name == "nt":
-                    import msvcrt
-
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-
-                    flock = getattr(fcntl, "flock", None)
-                    lock_un = getattr(fcntl, "LOCK_UN", None)
-                    if callable(flock) and isinstance(lock_un, int):
-                        flock(handle.fileno(), lock_un)
-                    else:
-                        raise OSError(
-                            "fcntl advisory unlocking is unavailable"
-                        )
-            except OSError as exc:
-                details = _os_error_details(exc)
-                result["unlock_error"] = details
-                result["errno"] = details["errno"]
-                result["winerror"] = details["winerror"]
-                result["status"] = "inspection_permission_unknown"
-            try:
-                handle.close()
-            except OSError as exc:
-                details = _os_error_details(exc)
-                result["close_error"] = details
-                result["errno"] = details["errno"]
-                result["winerror"] = details["winerror"]
-                result["status"] = "inspection_permission_unknown"
-        else:
-            try:
-                handle.close()
-            except OSError as exc:
-                details = _os_error_details(exc)
-                result["close_error"] = details
-                result["errno"] = details["errno"]
-                result["winerror"] = details["winerror"]
-                result["status"] = "inspection_permission_unknown"
-    try:
-        result["file_hash_after"] = _file_sha256(path)
-        result["bytes_unchanged"] = (
-            result["file_hash_before"] == result["file_hash_after"]
-        )
-        if result["bytes_unchanged"] is not True:
-            result["status"] = "probe_file_changed"
-    except OSError as exc:
-        details = _os_error_details(exc)
-        result["status"] = "inspection_permission_unknown"
-        result["hash_after_error"] = details
-        result["errno"] = details["errno"]
-        result["winerror"] = details["winerror"]
-    return result
 
 
-def _is_direct_lock_violation(exc: OSError) -> bool:
-    winerror = getattr(exc, "winerror", None)
-    if winerror in {32, 33}:
-        return True
-    if isinstance(exc, BlockingIOError):
-        return True
-    return os.name != "nt" and exc.errno in {
-        errno.EACCES,
-        errno.EAGAIN,
-        errno.EWOULDBLOCK,
-    }
 
 
 def _inspect_direct_owner_metadata(
@@ -5378,19 +4320,8 @@ def _replace_directory_with_retry(staging: Path, final: Path) -> None:
             time_module.sleep(_ATOMIC_REPLACE_RETRY_DELAY_SECONDS)
 
 
-def _canonical_json(payload: object) -> str:
-    return json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
 
 
-def _sha256_json(payload: object) -> str:
-    return _SHA256_PREFIX + hashlib.sha256(
-        _canonical_json(payload).encode("utf-8")
-    ).hexdigest()
 
 
 def _file_sha256(path: Path) -> str:
@@ -5411,21 +4342,29 @@ def _direct_computation_dependency_payload() -> dict[str, Any]:
     """
 
     project_root = Path(__file__).resolve().parents[1]
-    files: list[dict[str, Any]] = []
-    for relative in _DIRECT_COMPUTATION_DEPENDENCY_RELATIVE_PATHS:
-        candidate = project_root / relative
-        if candidate.is_symlink():
-            raise RuntimeError(
-                "direct computation dependency must not be a symlink: "
-                f"{relative}"
-            )
-        resolved = candidate.resolve()
-        if not resolved.is_relative_to(project_root) or not resolved.is_file():
-            raise RuntimeError(
-                "direct computation dependency is missing or outside project: "
-                f"{relative}"
-            )
-        files.append(_direct_dependency_file_identity(relative, resolved))
+    def collect(lookup: Mapping[Path, types.ModuleType] | None) -> list[dict[str, Any]]:
+        files: list[dict[str, Any]] = []
+        for relative in _DIRECT_COMPUTATION_DEPENDENCY_RELATIVE_PATHS:
+            candidate = project_root / relative
+            if candidate.is_symlink():
+                raise RuntimeError(
+                    "direct computation dependency must not be a symlink: "
+                    f"{relative}"
+                )
+            resolved = candidate.resolve()
+            if not resolved.is_relative_to(project_root) or not resolved.is_file():
+                raise RuntimeError(
+                    "direct computation dependency is missing or outside project: "
+                    f"{relative}"
+                )
+            files.append(_direct_dependency_file_identity(relative, resolved, module_lookup=lookup))
+        return files
+
+    snapshot, lookup = _loaded_module_index()
+    files = collect(lookup)
+    if not _loaded_module_snapshot_matches(snapshot, lookup):
+        # 模組清單或路徑中途改變時不沿用索引，維持原逐檔掃描語義。
+        files = collect(None)
     return {
         "schema_version": DIRECT_COMPUTATION_DEPENDENCY_SCHEMA_VERSION,
         "source_hash_semantics": (
@@ -5493,10 +4432,12 @@ def _stable_direct_computation_identity_hash(
 def _direct_dependency_file_identity(
     relative: str,
     resolved: Path,
+    *,
+    module_lookup: Mapping[Path, types.ModuleType] | None = None,
 ) -> dict[str, Any]:
     source_bytes = resolved.read_bytes()
     source_hash = _SHA256_PREFIX + hashlib.sha256(source_bytes).hexdigest()
-    module = _loaded_module_for_path(resolved)
+    module = _loaded_module_for_path(resolved) if module_lookup is None else module_lookup.get(resolved)
     source_records = _compiled_source_code_records(
         resolved,
         source_bytes,
@@ -5576,22 +4517,6 @@ def _direct_dependency_file_identity(
         "loaded_code_matches_source": loaded_code_matches_source,
         "loaded_constants": loaded_constants,
     }
-
-
-def _loaded_module_for_path(path: Path) -> types.ModuleType | None:
-    resolved = path.resolve()
-    for module in tuple(sys.modules.values()):
-        if not isinstance(module, types.ModuleType):
-            continue
-        module_file = getattr(module, "__file__", None)
-        if not isinstance(module_file, str):
-            continue
-        try:
-            if Path(module_file).resolve() == resolved:
-                return module
-        except OSError:
-            continue
-    return None
 
 
 def _code_signature(code: types.CodeType) -> str:

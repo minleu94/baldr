@@ -35,6 +35,7 @@ def test_financial_float_boundary_files_are_exact() -> None:
         "decision_module/strategies/baldr_vcp_executor.py",
         "app_module/vcp_rule_card.py",
         "ui_qt/views/backtest/vcp_execution_source.py",
+        "data_module/portfolio_ml_dataset_label_math.py",
     )
 
 

@@ -46,6 +46,8 @@ _DEPENDENCIES = (
     "data_module/bounded_allocation_label_restatement.py",
     "data_module/bounded_allocation_full_feature_restatement.py",
     "data_module/portfolio_ml_dataset_assembler.py",
+    "data_module/portfolio_ml_dataset_models.py",
+    "data_module/portfolio_ml_dataset_label_math.py",
     "data_module/ml_restatement_research_dataset.py",
     "data_module/ml_restatement_official_market.py",
     "utils/numeric_text.py",

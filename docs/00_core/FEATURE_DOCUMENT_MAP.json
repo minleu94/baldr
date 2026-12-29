@@ -1134,6 +1134,8 @@
       "tests": [
         "tests/test_realtime_market.py",
         "tests/test_ui_qt_realtime_market.py",
+        "tests/test_realtime_group_loading_responsiveness.py",
+        "tests/test_realtime_stalled_handshake_responsiveness.py",
         "tests/test_ui_qt_watchlist_groups.py",
         "tests/test_ui_qt_latest_historical_return.py",
         "tests/test_ui_qt_v2_integrated_routes.py",
@@ -1165,6 +1167,8 @@
         "requirements-runtime.txt",
         "tests/test_realtime_market.py",
         "tests/test_ui_qt_realtime_market.py",
+        "tests/test_realtime_group_loading_responsiveness.py",
+        "tests/test_realtime_stalled_handshake_responsiveness.py",
         "tests/test_ui_qt_watchlist_groups.py",
         "tests/test_ui_qt_latest_historical_return.py",
         "tests/test_ui_qt_v2_integrated_routes.py",

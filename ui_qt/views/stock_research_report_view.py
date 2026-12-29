@@ -74,6 +74,26 @@ from app_module.stock_research_chart_markers import StockChartMarkerDTO, StockCh
 from app_module.stock_research_chart_marker_reader import StockResearchChartMarkerReader, StockChartMarkerReadRequest
 from app_module.stock_research_external_chart import stock_external_chart_link
 from app_module.chart_viewport_state import ChartViewportIdentity, ChartViewportState
+from ui_qt.views.stock_research.advice_section import render_advice_content
+from ui_qt.views.stock_research.daily_condition import render_daily_condition
+from ui_qt.views.stock_research.report_context import (
+    _context_identity,
+    _context_with_saved_analysis_data_date,
+    _daily_snapshot_readback_problem,
+)
+from ui_qt.views.stock_research.company_registry_search import (
+    _COMPANY_REGISTRY_SEARCH_CACHE as _COMPANY_REGISTRY_SEARCH_CACHE,
+    _load_company_registry_rows as _load_company_registry_rows,
+    _company_registry_search_matches as _company_registry_search_matches,
+)
+from ui_qt.views.stock_research.chart_context import (
+    _STOCK_CHART_SOURCE_CONTEXT_FIELDS as _STOCK_CHART_SOURCE_CONTEXT_FIELDS,
+    _stock_chart_expected_source_context as _stock_chart_expected_source_context,
+    _stock_chart_requested_cutoff as _stock_chart_requested_cutoff,
+    _current_h20_observation_allows as _current_h20_observation_allows,
+    _stock_chart_cutoff_date as _stock_chart_cutoff_date,
+    _read_report_with_context_cutoff as _read_report_with_context_cutoff,
+)
 from app_module.research_session import (
     ResearchStockContextDTO,
     format_research_workflow_path,
@@ -276,66 +296,10 @@ from ui_qt.views.stock_research.formatters import (
 )
 
 
-_COMPANY_REGISTRY_SEARCH_CACHE: dict[
-    Path,
-    tuple[tuple[int, int, int, int], tuple[tuple[str, str], ...]],
-] = {}
 
 
-def _load_company_registry_rows(
-    registry_path: Path,
-) -> tuple[tuple[str, str], ...] | None:
-    """依檔案 stat 簽章快取 companies.csv 代號與名稱，檔改動即失效重讀。"""
-
-    try:
-        resolved = registry_path.resolve()
-        info = resolved.stat()
-    except OSError:
-        return None
-    signature = (int(info.st_dev), int(info.st_ino), int(info.st_size), int(info.st_mtime_ns))
-    cached = _COMPANY_REGISTRY_SEARCH_CACHE.get(resolved)
-    if cached is not None and cached[0] == signature:
-        return cached[1]
-    try:
-        rows = csv.DictReader(resolved.read_text(encoding="utf-8-sig").splitlines())
-        entries = tuple(
-            (
-                str(row.get("stock_id") or "").strip(),
-                str(row.get("stock_name") or "").strip(),
-            )
-            for row in rows
-        )
-    except (OSError, UnicodeError, csv.Error):
-        return None
-    _COMPANY_REGISTRY_SEARCH_CACHE[resolved] = (signature, entries)
-    return entries
 
 
-def _company_registry_search_matches(
-    meta_data_dir: object, query: str
-) -> tuple[tuple[tuple[str, str], ...], bool] | None:
-    """唯讀搜尋 companies.csv 的現況名稱；不查詢行情資料表。"""
-
-    if meta_data_dir is None:
-        return None
-    entries = _load_company_registry_rows(Path(meta_data_dir) / "companies.csv")
-    if entries is None:
-        return None
-    normalized_query = query.strip().casefold()
-    matches: dict[str, set[str]] = {}
-    exact_stock_code = False
-    for code, name in entries:
-        if code.casefold() == normalized_query:
-            exact_stock_code = True
-        if code and name and normalized_query in name.casefold():
-            matches.setdefault(code, set()).add(name)
-    return (
-        tuple(
-            (code, "、".join(sorted(matches[code], key=str.casefold)))
-            for code in sorted(matches)
-        ),
-        exact_stock_code,
-    )
 
 
 class StockResearchReportView(QWidget):
@@ -1860,168 +1824,11 @@ class StockResearchReportView(QWidget):
             f" 版本 {exact.identity_sha256[:12]}", "completed",
         )
 
-    @staticmethod
-    def _context_identity(
-        context: ResearchStockContextDTO | None,
-        stock_code: str,
-    ) -> tuple[str, ...]:
-        fields = (
-            "decision_date",
-            "data_date",
-            "result_id",
-            "identity_status",
-            "source_snapshot_id",
-            "source_snapshot_hash",
-            "profile_id",
-            "profile_version",
-            "source_id",
-            "source_version",
-            "mapping_source_id",
-            "mapping_version",
-            "mapping_observed_date",
-            "source_kind",
-            "source_workspace",
-            "ml_scope_mode",
-            "daily_snapshot_root",
-            "daily_snapshot_cohort_id",
-            "daily_snapshot_condition_keys",
-            "daily_snapshot_combine_mode",
-        )
-        outer_identity = tuple(
-            str(getattr(context, field, "") or "").strip() if context is not None else ""
-            for field in fields
-        )
-        rank_context = getattr(context, "rank_context", None) if context is not None else None
-        rank_fields = (
-            "rank_kind",
-            "period",
-            "direction",
-            "rank_snapshot_id",
-            "source_hash",
-            "parent_snapshot_id",
-            "parent_snapshot_hash",
-            "decision_date",
-            "selected_stock_code",
-            "selected_rank",
-            "comparison_date",
-            "latest_date",
-        )
-        rank_identity = tuple(
-            str(getattr(rank_context, field, "") or "")
-            if rank_context is not None
-            else ""
-            for field in rank_fields
-        )
-        return (str(stock_code or "").strip(),) + outer_identity + rank_identity
+    _context_identity = staticmethod(_context_identity)
 
-    @staticmethod
-    def _context_with_saved_analysis_data_date(
-        context: ResearchStockContextDTO | None,
-        stock_code: str,
-        report: StockResearchReportDTO,
-    ) -> ResearchStockContextDTO | None:
-        """只沿用同一已保存結果中可驗證的行情日，不推測或改寫來源身份。"""
+    _context_with_saved_analysis_data_date = staticmethod(_context_with_saved_analysis_data_date)
 
-        if context is None or str(context.data_date or "").strip():
-            return context
-        code = str(stock_code or "").strip()
-        analysis = report.advice.saved_analysis
-        if (
-            not code
-            or str(context.stock_code or "").strip() != code
-            or str(report.stock_code or "").strip() != code
-            or analysis is None
-            or analysis.status not in {"saved", "not_in_result"}
-            or str(analysis.stock_code or "").strip() != code
-        ):
-            return context
-
-        context_result_id = str(context.result_id or "").strip()
-        analysis_result_id = str(analysis.result_id or "").strip()
-        if not context_result_id or analysis_result_id != context_result_id:
-            return context
-
-        raw_decision_date = str(context.decision_date or "")
-        analysis_decision_date = str(analysis.decision_date or "")
-        if not raw_decision_date or analysis_decision_date != raw_decision_date:
-            return context
-        try:
-            decision_date = date.fromisoformat(raw_decision_date)
-        except ValueError:
-            return context
-        if decision_date.isoformat() != raw_decision_date:
-            return context
-
-        raw_data_date = analysis.data_date
-        if not isinstance(raw_data_date, str) or not raw_data_date:
-            return context
-        try:
-            data_date = date.fromisoformat(raw_data_date)
-        except ValueError:
-            return context
-        if data_date.isoformat() != raw_data_date or data_date > decision_date:
-            return context
-
-        return replace(context, data_date=raw_data_date)
-
-    @staticmethod
-    def _daily_snapshot_readback_problem(
-        context: ResearchStockContextDTO | None,
-        report: StockResearchReportDTO,
-    ) -> str:
-        """確認個股報告仍讀回 context 指定的 manifest 與 cohort。"""
-
-        if context is None:
-            return "每日研究快照缺少來源 context"
-        shared = report.shared_daily_features
-        if not isinstance(shared, Mapping):
-            return "報告沒有共用每日特徵讀回"
-        if str(shared.get("projection_status") or "") == "failed":
-            return str(shared.get("projection_error") or "每日特徵投影失敗")
-        readback = shared.get("readback")
-        if not isinstance(readback, Mapping):
-            return "已發布 manifest 讀回缺件"
-        if str(readback.get("mode") or "") != "verified_pinned_daily_market_research_snapshot":
-            return "讀回模式不是已驗證研究快照"
-        if str(readback.get("manifest_sha256") or "") != context.source_snapshot_hash:
-            return "manifest SHA-256 與來源 context 不一致"
-        if (
-            str(readback.get("manifest_identity_sha256") or "")
-            != context.source_snapshot_id
-        ):
-            return "manifest identity 與來源 context 不一致"
-        if (
-            str(readback.get("cohort_id") or "")
-            != getattr(context, "daily_snapshot_cohort_id", "")
-        ):
-            return "cohort 與來源 context 不一致"
-        expected_source_id = str(readback.get("source_snapshot_id") or "")
-        if expected_source_id and expected_source_id != context.source_snapshot_id:
-            return "讀回的 source snapshot identity 不一致"
-        expected_source_hash = str(readback.get("source_snapshot_hash") or "")
-        if expected_source_hash and expected_source_hash != context.source_snapshot_hash:
-            return "讀回的 source snapshot hash 不一致"
-        payload_code = str(shared.get("stock_code") or "").strip()
-        readback_code = str(readback.get("stock_code") or "").strip()
-        if readback_code and readback_code != str(context.stock_code or "").strip():
-            return "讀回股票代碼與目前研究股票不一致"
-        if payload_code and payload_code != str(context.stock_code or "").strip():
-            return "快照股票代碼與目前研究股票不一致"
-        expected_keys = tuple(
-            key.strip()
-            for key in str(getattr(context, "daily_snapshot_condition_keys", "")).split(",")
-            if key.strip()
-        )
-        expected_mode = str(getattr(context, "daily_snapshot_combine_mode", "") or "")
-        evaluation = readback.get("filter_evaluation")
-        if not isinstance(evaluation, Mapping):
-            return "context 指定的整體條件讀回缺件"
-        actual_keys = tuple(str(key) for key in evaluation.get("condition_keys", ()) or ())
-        if actual_keys != expected_keys:
-            return "整體條件 keys 與來源 context 不一致"
-        if str(evaluation.get("combine_mode") or "") != expected_mode:
-            return "整體條件 AND／OR 與來源 context 不一致"
-        return ""
+    _daily_snapshot_readback_problem = staticmethod(_daily_snapshot_readback_problem)
 
     @classmethod
     def _context_with_daily_snapshot_data_date(
@@ -2543,102 +2350,12 @@ class StockResearchReportView(QWidget):
         self.reportLoaded.emit(report)
 
     def _render_daily_market_research_condition(
-        self,
-        context: ResearchStockContextDTO | None,
-        report: StockResearchReportDTO,
-        *,
-        source_problem: str,
+        self, context: ResearchStockContextDTO | None, report: StockResearchReportDTO,
+        *, source_problem: str,
     ) -> None:
-        """首屏只呈現 service 對 pinned row 已算好的整體三態。"""
-
-        label = self.daily_market_research_condition_label
-        if context is None or context.source_kind != "daily_market_research_snapshot":
-            label.clear()
-            label.setToolTip("")
-            label.setVisible(False)
-            return
-        label.setVisible(True)
-        if source_problem:
-            label.setText(
-                "每日研究條件：未知（來源未核驗）｜返回每日研究條件更新快照重讀；"
-                f"原因：{source_problem}。此狀態不是不符合，也不取代報告內既有 Advice。"
-            )
-            label.setToolTip(
-                f"manifest identity：{context.source_snapshot_id}\n"
-                f"manifest SHA-256：{context.source_snapshot_hash}\n"
-                f"cohort：{getattr(context, 'daily_snapshot_cohort_id', '')}\n"
-                f"source root：{getattr(context, 'daily_snapshot_root', '')}"
-            )
-            return
-
-        shared = report.shared_daily_features
-        readback = shared.get("readback") if isinstance(shared, Mapping) else None
-        evaluation = readback.get("filter_evaluation") if isinstance(readback, Mapping) else None
-        if not isinstance(evaluation, Mapping):
-            label.setText(
-                "每日研究條件：未知（整體條件讀回缺件）；返回每日研究條件更新快照重讀。"
-            )
-            return
-        state = str(evaluation.get("combined_state") or "unknown")
-        state_label = {
-            "match": "符合",
-            "no_match": "不符合",
-            "unknown": "未知",
-        }.get(state, "未知")
-        keys = tuple(str(key) for key in evaluation.get("condition_keys", ()) or ())
-        names = {
-            "close_above_ma20": "收盤價高於 MA20",
-            "close_above_ma60": "收盤價高於 MA60",
-        }
-        condition_names = "、".join(names.get(key, key) for key in keys) or "未知條件"
-        mode = str(evaluation.get("combine_mode") or "未知")
-        why = self._daily_snapshot_reason_text(evaluation.get("why", ()))
-        why_not = self._daily_snapshot_reason_text(evaluation.get("why_not", ()))
-        conditions = evaluation.get("conditions", ())
-        condition_texts: list[str] = []
-        if isinstance(conditions, Sequence) and not isinstance(conditions, (str, bytes)):
-            for condition in conditions:
-                if not isinstance(condition, Mapping):
-                    continue
-                key = str(condition.get("key") or "")
-                condition_state = str(condition.get("state") or "unknown")
-                condition_label = {
-                    "match": "符合",
-                    "no_match": "不符合",
-                    "unknown": "未知",
-                }.get(condition_state, "未知")
-                relation = {
-                    "above": "高於",
-                    "below": "低於",
-                    "equal": "相等",
-                    "unknown": "關係未知",
-                }.get(str(condition.get("relation") or "unknown"), "")
-                detail = str(condition.get("reason") or "").strip()
-                entry = f"{names.get(key, key)}：{condition_label}"
-                if relation:
-                    entry += f"（{relation}）"
-                if detail:
-                    entry += f"；{detail}"
-                condition_texts.append(entry)
-        reason_parts = [
-            f"條件明細：{'；'.join(condition_texts)}" if condition_texts else "",
-            f"支持：{why}" if why else "",
-            f"不符合／未知原因：{why_not}" if why_not else "",
-        ]
-        detail = "｜".join(part for part in reason_parts if part)
-        label.setText(
-            f"每日研究條件（研究用途，非正式推薦）：{condition_names}（{mode}）→ {state_label}。"
-            f"資料日：{readback.get('data_date') or '未知'}。"
-            + (f" {detail}" if detail else "")
-        )
-        label.setToolTip(
-            f"manifest identity：{context.source_snapshot_id}\n"
-            f"manifest SHA-256：{context.source_snapshot_hash}\n"
-            f"cohort：{getattr(context, 'daily_snapshot_cohort_id', '')}\n"
-            f"condition keys：{getattr(context, 'daily_snapshot_condition_keys', '')}\n"
-            f"combine mode：{getattr(context, 'daily_snapshot_combine_mode', '')}\n"
-            f"source root：{getattr(context, 'daily_snapshot_root', '')}\n"
-            "此整體條件來自個股報告 verified readback，不在 UI 重算。"
+        render_daily_condition(
+            self.daily_market_research_condition_label, context, report,
+            source_problem, self._daily_snapshot_reason_text,
         )
 
     @staticmethod
@@ -4628,7 +4345,7 @@ class StockResearchReportView(QWidget):
                     reader(
                         report.stock_code,
                         as_of_date=report.as_of or None,
-                        cancel_callback=lambda: bool(self._closing or (w is not None and w.is_cancelled())),
+                        cancel_callback=lambda: bool(self._closing or (w is not None and w.is_cancel_requested())),
                     )
                 )
             return tuple(reader(report.stock_code, as_of_date=report.as_of or None))
@@ -5038,81 +4755,10 @@ class StockResearchReportView(QWidget):
         advice: StockAdviceSnapshotDTO,
         position: StockPositionSnapshotDTO | None = None,
     ) -> None:
-        # StockPositionSnapshotDTO has no stock_code; its read model is rendered
-        # in the holding tab, rather than passed to the position domain adapter.
-        presentation = (
-            self.presentation_service.from_report_parts(advice, position)
-            if advice.recommendation is not None else None
+        render_advice_content(
+            layout, advice, position, self.presentation_service,
+            self._wrapped_label, self._missing_panel,
         )
-        if presentation is not None and advice.recommendation is not None:
-            layout.addWidget(
-                self._wrapped_label(
-                    "共用呈現契約（唯讀）\n" + format_decision_presentation(presentation)
-                )
-            )
-        if advice.recommendation is None:
-            if advice.saved_analysis is not None:
-                saved = advice.saved_analysis
-                layout.addWidget(self._wrapped_label(
-                    f"保存分析狀態：{saved.status}\n{saved.message or '沒有可顯示的保存分析。'}"
-                ))
-            layout.addWidget(self._missing_panel(_join_or_missing(advice.limitations, "目前沒有適用 Advice。")))
-            return
-        rec = advice.recommendation
-        action = _advice_action_label(rec.advice_action.value)
-        text = (
-            f"適用狀態：{action}\n"
-            f"分類：{rec.classification.value}\n"
-            f"資料品質：{rec.data_quality or '—'}\n"
-            f"決策日：{rec.decision_date or '—'}｜資料日：{rec.data_as_of_date or '—'}\n"
-            f"適用期間：{rec.holding_horizon or '未提供'}｜檢視頻率：{rec.review_cadence or '未提供'}"
-        )
-        layout.addWidget(self._wrapped_label(text))
-        for title, values in (
-            ("觸發條件／進場論點", (rec.entry_thesis,) if rec.entry_thesis else ()),
-            ("支持理由", rec.why_reasons),
-            (
-                "反對證據／政策限制",
-                tuple(decision_reason_label(value) for value in rec.why_not_reasons),
-            ),
-            ("失效條件", rec.invalidation_conditions),
-            ("主要風險", tuple(decision_reason_label(value) for value in rec.risk_reasons)),
-            (
-                "警告／拒絕理由",
-                tuple(
-                    decision_reason_label(value)
-                    for value in (*rec.warnings, *rec.refusal_reasons)
-                ),
-            ),
-        ):
-            if values:
-                layout.addWidget(self._wrapped_label(f"{title}：" + "；".join(values)))
-        if rec.source_trace:
-            layout.addWidget(self._wrapped_label("來源追溯：" + "；".join(rec.source_trace)))
-        if advice.rule_reasons:
-            layout.addWidget(self._wrapped_label("Rule reasons：" + "；".join(advice.rule_reasons)))
-        if advice.ml_reasons:
-            layout.addWidget(self._wrapped_label("ML reasons（分開呈現）：" + "；".join(advice.ml_reasons)))
-        layout.addWidget(self._wrapped_label(
-            f"Rule／ML 關係：{advice.agreement}\n"
-            "此 Advice 不代表機率、目標價、勝率或自動交易指令。"
-        ))
-        if advice.portfolio is not None:
-            portfolio = advice.portfolio
-            layout.addWidget(self._wrapped_label(
-                "持倉風控限制：已有既有 Portfolio Advice snapshot；"
-                f"目前權重 {_bp_text(portfolio.current_weight_bp)}、"
-                f"可執行權重 {_bp_text(portfolio.executable_weight_bp)}，詳見持倉分頁。"
-            ))
-        elif position is None or not position.is_holding:
-            layout.addWidget(self._wrapped_label(
-                "持倉風控限制：目前沒有持有中的持倉 row，未套用持倉限制。"
-            ))
-        else:
-            layout.addWidget(self._wrapped_label(
-                "持倉風控限制：已有持倉，但本次沒有既有 Portfolio Advice snapshot；"
-                "請依持倉健康狀態／退出分析既有唯讀契約判讀，不由報告 UI 推導。"
-            ))
 
     def _section_heading(
         self,
@@ -5259,109 +4905,14 @@ class StockResearchReportView(QWidget):
             parent.close()
 
 
-_STOCK_CHART_SOURCE_CONTEXT_FIELDS = (
-    "decision_date",
-    "data_date",
-    "result_id",
-    "identity_status",
-    "source_snapshot_id",
-    "source_snapshot_hash",
-    "profile_id",
-    "profile_version",
-    "source_id",
-    "source_version",
-    "mapping_source_id",
-    "mapping_version",
-    "mapping_observed_date",
-    "source_kind",
-    "source_workspace",
-    "ml_scope_mode",
-    "daily_snapshot_root",
-    "daily_snapshot_cohort_id",
-    "daily_snapshot_condition_keys",
-    "daily_snapshot_combine_mode",
-)
 
 
-def _stock_chart_expected_source_context(
-    context: ResearchStockContextDTO | None,
-) -> dict[str, str] | None:
-    if context is None:
-        return None
-    expected = {
-        field: value
-        for field in _STOCK_CHART_SOURCE_CONTEXT_FIELDS
-        if (value := str(getattr(context, field, "") or "").strip())
-    }
-    return expected or None
 
 
-def _stock_chart_requested_cutoff(
-    context: ResearchStockContextDTO | None,
-) -> str | None:
-    if context is None:
-        return None
-    current_scope = (
-        context.ml_scope_mode == "current_stock_research"
-        and context.source_kind != "daily_market_research_snapshot"
-    )
-    if current_scope:
-        return None
-    return str(context.decision_date or "").strip() or None
 
 
-def _current_h20_observation_allows(
-    evidence: object,
-    report: StockResearchReportDTO,
-    context: ResearchStockContextDTO | None,
-    *,
-    now: datetime,
-) -> bool:
-    """當下預測沿原觀測時鐘；行情日期不替代模型決策日。"""
-    from app_module.recommendation.personal_h20_product_evidence import PersonalH20ProductEvidence
-
-    if not isinstance(evidence, PersonalH20ProductEvidence) or evidence.status != "available":
-        return False
-    if context is None or context.stock_code != report.stock_code or evidence.stock_code != report.stock_code:
-        return False
-    if not (
-        context.source_kind == "explicit_latest_stock_research"
-        or (context.ml_scope_mode == "current_stock_research"
-            and context.source_kind != "daily_market_research_snapshot")
-    ):
-        return False
-    try:
-        observed = datetime.fromisoformat(evidence.observed_at or "")
-        decision = date.fromisoformat(evidence.decision_date or "")
-        source = date.fromisoformat(evidence.source_date or "")
-        feature = date.fromisoformat(evidence.feature_date or "")
-        price_date = max(point.data_date for point in report.price_points if point.data_date)
-        return (
-            observed.tzinfo is not None and observed.utcoffset() is not None
-            and now.tzinfo is not None and now.utcoffset() is not None
-            and observed <= now
-            and observed.astimezone(ZoneInfo("Asia/Taipei")).date() == decision
-            and decision <= now.astimezone(ZoneInfo("Asia/Taipei")).date()
-            and source.isoformat() == price_date and source <= decision and feature < decision
-        )
-    except (ValueError, TypeError):
-        return False
 
 
-def _stock_chart_cutoff_date(
-    report: StockResearchReportDTO,
-    context: ResearchStockContextDTO | None,
-) -> str | None:
-    if context is not None:
-        current_scope = (
-            context.ml_scope_mode == "current_stock_research"
-            and context.source_kind != "daily_market_research_snapshot"
-        )
-        if not current_scope:
-            pinned_date = str(context.decision_date or "").strip()
-            if pinned_date:
-                return pinned_date
-    return str(report.as_of or "").strip() or None
 
 
 def _verified_chart_technical_lines(
@@ -5389,65 +4940,3 @@ def _historical_portfolio_alert_summary(
         events,
         event_table_builder=build_stock_research_event_table,
     )
-
-
-def _read_report_with_context_cutoff(
-    service: object,
-    stock_code: str,
-    *,
-    context: ResearchStockContextDTO | None,
-    cancel_callback: object = None,
-) -> StockResearchReportDTO:
-    """將下鑽 context 的決策日傳入報告查詢；壞日期不回退到今天。"""
-
-    read_report = getattr(service, "read_report")
-    kwargs: dict[str, object] = {
-        "context": context,
-        "cancel_callback": cancel_callback,
-    }
-    raw_date = context.decision_date.strip() if context is not None else ""
-    pinned_daily_snapshot = bool(
-        context is not None
-        and context.source_kind == "daily_market_research_snapshot"
-    )
-    current_ml_scope = bool(
-        context is not None
-        and context.ml_scope_mode == "current_stock_research"
-        and not pinned_daily_snapshot
-    )
-    parameters = inspect.signature(read_report).parameters.values()
-    accepts_cutoff = any(
-        parameter.name == "as_of_date"
-        or parameter.kind is inspect.Parameter.VAR_KEYWORD
-        for parameter in parameters
-    )
-    accepts_deferred_sources = any(
-        parameter.name == "include_saved_source_options"
-        or parameter.kind is inspect.Parameter.VAR_KEYWORD
-        for parameter in parameters
-    )
-    if accepts_deferred_sources:
-        kwargs["include_saved_source_options"] = False
-    if any(p.name == "price_limit" or p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters):
-        kwargs["price_limit"] = 190
-    if any(p.name == "include_current_ownership" or p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters):
-        kwargs["include_current_ownership"] = False
-    if current_ml_scope:
-        if not accepts_cutoff:
-            raise TypeError("研究報告 service 不接受明確的當下觀測 cutoff")
-        # 明確以 service 的當下時鐘為報告查詢日，不沿用 saved Advice 的歷史決策日。
-        kwargs["as_of_date"] = None
-        return read_report(stock_code, **kwargs)
-    if pinned_daily_snapshot and not raw_date:
-        raise ValueError("每日研究快照 context 缺少決策日期，不能改查當下或最新行情")
-    if raw_date:
-        try:
-            cutoff = date.fromisoformat(raw_date)
-        except ValueError as exc:
-            raise ValueError("研究 context 決策日必須是 YYYY-MM-DD") from exc
-        if cutoff.isoformat() != raw_date:
-            raise ValueError("研究 context 決策日必須是 YYYY-MM-DD")
-        if not accepts_cutoff:
-            raise TypeError("研究報告 service 不接受 context 決策日 cutoff")
-        kwargs["as_of_date"] = raw_date
-    return read_report(stock_code, **kwargs)

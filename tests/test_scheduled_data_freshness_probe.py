@@ -33,6 +33,22 @@ def _patch_calendar(monkeypatch, records):
     monkeypatch.setattr(probe, "OfficialTradingCalendar", _Calendar)
 
 
+def _patch_july_probe_calendar_and_clock(monkeypatch):
+    records = [
+        {
+            "date_str": value,
+            "is_trading_day": True,
+            "reason_code": "test_official_open",
+            "evidence": {"source": "test-calendar"},
+        }
+        for value in ("2026-07-02", "2026-07-03", "2026-07-06")
+    ]
+    _patch_calendar(monkeypatch, records)
+    monkeypatch.setattr(
+        probe, "scheduled_now", lambda: datetime(2026, 7, 6, 5, 0, tzinfo=probe.PACIFIC)
+    )
+
+
 def _write_probe_db(db_path: Path, daily_rows=(), technical_rows=()):
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(db_path) as conn:
@@ -691,11 +707,7 @@ def test_freshness_probe_reports_artifact_write_failure_as_structured_error(
 def test_freshness_probe_degrades_when_tpex_file_missing_for_latest_daily_date(tmp_path, monkeypatch):
     # Keep the fixture independent from the wall clock and exercise the
     # post-cutoff branch that classifies a missing TPEx file as stale.
-    monkeypatch.setattr(
-        probe,
-        "scheduled_now",
-        lambda: datetime(2026, 7, 6, 5, 0, tzinfo=probe.PACIFIC),
-    )
+    _patch_july_probe_calendar_and_clock(monkeypatch)
     data_root = tmp_path / "FA_Data"
     output_root = data_root / "output"
     daily_price_dir = data_root / "daily_price"
@@ -983,7 +995,8 @@ def test_freshness_probe_explicit_calendar_override_keeps_explicit_scope(
     assert captured["temporary_closure_path"] is None
 
 
-def test_freshness_probe_degrades_when_latest_quick_update_failed(tmp_path):
+def test_freshness_probe_degrades_when_latest_quick_update_failed(tmp_path, monkeypatch):
+    _patch_july_probe_calendar_and_clock(monkeypatch)
     data_root = tmp_path / "FA_Data"
     output_root = data_root / "output"
     daily_price_dir = data_root / "daily_price"
@@ -1025,7 +1038,8 @@ def test_freshness_probe_degrades_when_latest_quick_update_failed(tmp_path):
     assert "data_update_quick_failed" in payload["warnings"]
 
 
-def test_freshness_probe_degrades_when_latest_quick_update_status_is_stale(tmp_path):
+def test_freshness_probe_degrades_when_latest_quick_update_status_is_stale(tmp_path, monkeypatch):
+    _patch_july_probe_calendar_and_clock(monkeypatch)
     data_root = tmp_path / "FA_Data"
     output_root = data_root / "output"
     sqlite_dir = data_root / "sqlite"

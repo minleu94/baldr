@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import re
 from html import escape
 from pathlib import Path
@@ -113,6 +115,20 @@ from ui_qt.models.workbench_table_models import (
     public_advice_reason,
 )
 from ui_qt.views.advice_contract_backtest_context import AdviceContractBacktestNavigation
+from ui_qt.views.workbench.daily_trace import _format_daily_trace, _format_daily_advanced_trace
+from ui_qt.views.workbench.home_data import _parse_daily_candidate_meta, _extract_comparable_industries
+from ui_qt.views.workbench.today_action_header import build_today_action_header
+from ui_qt.views.workbench.today_actions import render_today_actions
+from ui_qt.views.workbench.market_breadth_widgets import build_market_breadth_widgets
+from ui_qt.views.workbench.daily_source_controls import build_daily_source_controls
+from ui_qt.views.workbench.daily_journey_renderer import render_daily_journey
+from ui_qt.views.workbench.workflow_panel import build_workflow_panel
+from ui_qt.views.workbench.detail_inspector import build_detail_inspector
+from ui_qt.views.workbench.diagnostics_sections import build_diagnostics_sections
+from ui_qt.views.workbench.research_navigation_sections import build_research_navigation_sections
+from ui_qt.views.workbench.queue_tabs import build_queue_tabs
+from ui_qt.views.workbench.advice_empty_state import build_advice_empty_state
+from ui_qt.views.workbench.advice_summary_widgets import build_advice_summary
 from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.status_vocabulary import status_label
 from ui_qt.widgets.layout_helpers import set_scroll_content_constraints
@@ -542,70 +558,20 @@ class UnifiedDecisionWorkbenchView(QWidget):
         content_layout = self.advanced_overview_layout
         self._build_advanced_destination_actions(content_layout)
 
-        workflow_panel = CollapsibleSectionPanel(
-            "單一路徑 / Research Workflow",
-            collapsed=True,
-            subtitle="從資料核對到選股與研究紀錄的標準唯讀路徑",
-        )
-        self.workflow_collapsible = workflow_panel
-        self.workflow_section_title = workflow_panel.title_label
-        self.workflow_path_label = QLabel(
-            "路徑：" + format_research_workflow_path()
-        )
-        self.workflow_path_label.setWordWrap(True)
-        self.workflow_path_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.workflow_path_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px;"
-        )
-        workflow_panel.content_layout.addWidget(self.workflow_path_label)
-        workflow_path_layout = QHBoxLayout()
-        workflow_path_layout.setContentsMargins(0, 0, 0, 0)
-        workflow_path_layout.setSpacing(6)
-        self.workflow_path_layout = workflow_path_layout
-        self.workflow_path_buttons: dict[str, QPushButton] = {}
-        for key, label, callback, tooltip in (
-            (
-                "market",
-                "1 市場總覽",
-                self.navigate_to_daily_decision_callback,
-                "前往市場總覽，確認市場與風險焦點。",
-            ),
-            (
-                "industry",
-                "2 產業探索",
-                self.navigate_to_market_explore_callback,
-                "前往市場探索，人工比對產業與關鍵股。",
-            ),
-            (
-                "watchlist",
-                "4 觀察清單",
-                self.navigate_to_watchlist_callback,
-                "前往觀察清單，查看研究／等待／買進候選的來源理由。",
-            ),
-            (
-                "portfolio",
-                "5 持倉覆盤",
-                self.navigate_to_portfolio_callback,
-                "前往持倉管理，查看持有／減碼／退出候選與權重差距。",
-            ),
-        ):
-            button = QPushButton(label)
-            button.setProperty("variant", "secondary")
-            button.setToolTip(tooltip)
-            button.setAccessibleName(label)
-            button.setEnabled(callback is not None)
-            if callback is not None:
-                button.clicked.connect(callback)
-            workflow_path_layout.addWidget(button)
-            self.workflow_path_buttons[key] = button
-        workflow_path_layout.addStretch()
-        workflow_panel.content_layout.addLayout(workflow_path_layout)
-        self.workflow_path_note = self._make_state_label()
-        self.workflow_path_note.setText(
-            "第 3 段『個股研究』可由每日候選直接開啟，也可從市場焦點、觀察清單或持倉列選取；"
-            "此處不自動新增候選，也不自動下單。"
-        )
-        workflow_panel.content_layout.addWidget(self.workflow_path_note)
+        workflow_components = build_workflow_panel(SimpleNamespace(
+            navigate_to_daily_decision_callback=self.navigate_to_daily_decision_callback,
+            navigate_to_market_explore_callback=self.navigate_to_market_explore_callback,
+            navigate_to_watchlist_callback=self.navigate_to_watchlist_callback,
+            navigate_to_portfolio_callback=self.navigate_to_portfolio_callback,
+            _make_state_label=self._make_state_label,
+        ))
+        self.workflow_collapsible = workflow_components.workflow_collapsible
+        self.workflow_section_title = workflow_components.workflow_section_title
+        self.workflow_path_label = workflow_components.workflow_path_label
+        self.workflow_path_layout = workflow_components.workflow_path_layout
+        self.workflow_path_buttons = workflow_components.workflow_path_buttons
+        self.workflow_path_note = workflow_components.workflow_path_note
+        workflow_panel = self.workflow_collapsible
         content_layout.addWidget(workflow_panel)
 
         self._build_daily_investment_journey(content_layout)
@@ -660,58 +626,17 @@ class UnifiedDecisionWorkbenchView(QWidget):
             f"color: {MIDNIGHT_ANALYST.text_secondary}; padding: 1px 3px;"
         )
         advice_panel.layout.insertWidget(1, self.advice_history_hint)
-        self.advice_summary_metrics = QWidget(self)
-        self.advice_summary_metrics.setObjectName("adviceSummaryMetrics")
-        self.advice_summary_metrics_layout = QHBoxLayout(self.advice_summary_metrics)
-        self.advice_summary_metrics_layout.setContentsMargins(0, 0, 0, 0)
-        self.advice_summary_metrics_layout.setSpacing(8)
-        self.advice_metric_cards: dict[str, MetricCard] = {}
-        for key, title, detail in (
-            ("formal", "Advice", "提供給你判斷與手動記錄的策略建議"),
-            ("research", "未升格 Advice", "仍可使用；策略成熟度限制另行提示"),
-            ("allocation", "配置資料列", "0 列不代表 0% 配置"),
-        ):
-            metric = MetricCard(title, "0", self.advice_summary_metrics)
-            metric.setAccessibleName(title)
-            metric.value_label.setAccessibleName(f"{title}數量")
-            detail_label = QLabel(detail, metric)
-            detail_label.setWordWrap(True)
-            detail_label.setStyleSheet(
-                f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 9pt;"
-            )
-            metric.layout().addWidget(detail_label)
-            self.advice_summary_metrics_layout.addWidget(metric, 1)
-            self.advice_metric_cards[key] = metric
-        self.advice_summary_metrics.setVisible(False)
-        self.advice_summary = self._make_state_label()
-        self.advice_summary.setTextFormat(Qt.PlainText)
-        self.advice_summary_hint = QLabel(
-            "數量是來源回傳的資料列；「未提供」表示來源沒有該欄位。"
+        advice_summary_widgets = build_advice_summary(
+            self, advice_panel, self._make_state_label, self._toggle_advice_warning_status,
         )
-        self.advice_summary_hint.setObjectName("adviceSummaryHint")
-        self.advice_summary_hint.setWordWrap(True)
-        self.advice_summary_hint.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.advice_summary_hint.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; padding: 2px 4px;"
-        )
-        self.advice_summary_hint.setVisible(False)
-        self._advice_warning_collapsed_text = "查看資料與資格限制"
-        self.advice_warning_toggle = QToolButton(advice_panel)
-        self.advice_warning_toggle.setObjectName("adviceWarningDetailsToggle")
-        self.advice_warning_toggle.setText(self._advice_warning_collapsed_text)
-        self.advice_warning_toggle.setCheckable(True)
-        self.advice_warning_toggle.setAutoRaise(True)
-        self.advice_warning_toggle.setToolButtonStyle(
-            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
-        )
-        self.advice_warning_toggle.setArrowType(Qt.ArrowType.RightArrow)
-        self.advice_warning_toggle.setAccessibleName("展開資料與資格限制")
-        self.advice_warning_toggle.toggled.connect(self._toggle_advice_warning_status)
-        self.advice_warning_status = self._make_state_label()
-        self.advice_warning_status.setObjectName("adviceWarningStatus")
-        self.advice_warning_status.setTextFormat(Qt.PlainText)
-        self.advice_warning_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.advice_warning_status.setVisible(False)
+        self.advice_summary_metrics = advice_summary_widgets.advice_summary_metrics
+        self.advice_summary_metrics_layout = advice_summary_widgets.advice_summary_metrics_layout
+        self.advice_metric_cards = advice_summary_widgets.advice_metric_cards
+        self.advice_summary = advice_summary_widgets.advice_summary
+        self.advice_summary_hint = advice_summary_widgets.advice_summary_hint
+        self._advice_warning_collapsed_text = advice_summary_widgets._advice_warning_collapsed_text
+        self.advice_warning_toggle = advice_summary_widgets.advice_warning_toggle
+        self.advice_warning_status = advice_summary_widgets.advice_warning_status
         self.advice_recommendation_table = self._make_table(self.advice_recommendation_model)
         self.advice_candidate_table = self._make_table(self.advice_candidate_model)
         self.advice_portfolio_table = self._make_table(self.advice_portfolio_model)
@@ -1122,166 +1047,48 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.advice_selection_detail_panel.setVisible(False)
         advice_panel.layout.addWidget(self.advice_selection_detail_panel)
 
-        # 建立 Advice 狀態訊息、可展開診斷及唯讀導引
-        self.advice_empty_widget = QWidget()
-        self.advice_empty_layout = QVBoxLayout(self.advice_empty_widget)
-        self.advice_empty_layout.setContentsMargins(0, 0, 0, 0)
-        self.advice_empty_label = QLabel("")
-        self.advice_empty_label.setWordWrap(True)
-        self.advice_empty_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.advice_empty_label.setStyleSheet(f"padding: 10px; background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; border-radius: 6px; border: 1px solid {MIDNIGHT_ANALYST.border};")
-        self.advice_empty_layout.addWidget(self.advice_empty_label)
-
-        self.advice_technical_diagnostics_button = QPushButton("查看技術診斷")
-        self.advice_technical_diagnostics_button.setProperty("variant", "ghost")
-        self.advice_technical_diagnostics_button.setCheckable(True)
-        self.advice_technical_diagnostics_button.setSizePolicy(
-            QSizePolicy.Policy.Fixed,
-            QSizePolicy.Policy.Fixed,
+        advice_empty = build_advice_empty_state(
+            advice_panel, self._toggle_advice_technical_diagnostics,
+            self.navigate_to_drilldown_target,
         )
-        self.advice_technical_diagnostics_button.setAccessibleName("查看 Advice 技術診斷")
-        self.advice_technical_diagnostics_button.setAccessibleDescription(
-            "展開或收合本次 Advice 載入狀態的原始代碼與診斷文字。"
-        )
-        self.advice_technical_diagnostics_button.toggled.connect(
-            self._toggle_advice_technical_diagnostics
-        )
-        diagnostics_actions = QHBoxLayout()
-        diagnostics_actions.setContentsMargins(0, 0, 0, 0)
-        diagnostics_actions.addWidget(self.advice_technical_diagnostics_button)
-        diagnostics_actions.addStretch(1)
-        self.advice_empty_layout.addLayout(diagnostics_actions)
-
-        self.advice_technical_diagnostics_text = QPlainTextEdit()
-        self.advice_technical_diagnostics_text.setObjectName("adviceTechnicalDiagnostics")
-        self.advice_technical_diagnostics_text.setReadOnly(True)
-        self.advice_technical_diagnostics_text.setLineWrapMode(QPlainTextEdit.WidgetWidth)
-        self.advice_technical_diagnostics_text.setMaximumHeight(160)
-        self.advice_technical_diagnostics_text.setAccessibleName("Advice 原始狀態與技術診斷")
-        self.advice_technical_diagnostics_text.setAccessibleDescription(
-            "可選取並複製原始狀態代碼及載入診斷，供維護者查核。"
-        )
-        self.advice_technical_diagnostics_text.setVisible(False)
-        self.advice_empty_layout.addWidget(self.advice_technical_diagnostics_text)
-
-        # 唯讀導引按鈕列
-        nav_buttons_row = QHBoxLayout()
-        self.nav_to_update_btn = QPushButton("前往數據更新工作台")
-        self.nav_to_update_btn.setProperty("variant", "secondary")
-        self.nav_to_update_btn.clicked.connect(lambda: self.navigate_to_drilldown_target("update"))
-
-        self.nav_to_recommend_btn = QPushButton("前往綜合選股")
-        self.nav_to_recommend_btn.setProperty("variant", "secondary")
-        self.nav_to_recommend_btn.clicked.connect(lambda: self.navigate_to_drilldown_target("recommendation"))
-
-        nav_buttons_row.addWidget(self.nav_to_update_btn)
-        nav_buttons_row.addWidget(self.nav_to_recommend_btn)
-        nav_buttons_row.addStretch()
-        self.advice_empty_layout.addLayout(nav_buttons_row)
-
-        advice_panel.layout.addWidget(self.advice_empty_widget)
-        self.advice_empty_widget.setVisible(False)
+        self.advice_empty_label = advice_empty.advice_empty_label
+        self.advice_empty_layout = advice_empty.advice_empty_layout
+        self.advice_empty_widget = advice_empty.advice_empty_widget
+        self.advice_technical_diagnostics_button = advice_empty.advice_technical_diagnostics_button
+        self.advice_technical_diagnostics_text = advice_empty.advice_technical_diagnostics_text
+        self.nav_to_recommend_btn = advice_empty.nav_to_recommend_btn
+        self.nav_to_update_btn = advice_empty.nav_to_update_btn
 
         content_layout.addWidget(advice_panel)
 
-        manual_research_panel, self.manual_research_section_title = self._panel_with_title(
-            "所選保存結果 Advice"
+        research_sections = build_research_navigation_sections(
+            content_layout, self._panel_with_title, self._make_state_label,
+            self._make_table, self._make_detail_box, self._make_drilldown_button,
+            self.position_health_model, self._show_position_health_row,
+            lambda index: self._show_position_health_row(index),
+            self._open_selected_position_health, self._toggle_position_health_detail,
+            lambda: self.set_manual_saved_research_lane(None),
+            self.navigate_to_daily_decision_callback, self.navigate_to_market_explore_callback,
+            self.navigate_to_evidence_review_callback, self.navigate_to_portfolio_callback,
         )
-        self.manual_research_panel = manual_research_panel
-        self.manual_research_status = QLabel(
-            "尚未明選保存結果。到「綜合選股」選取已核驗的保存推薦結果後，可送來此處產生指定結果的 Advice。"
-        )
-        self.manual_research_status.setObjectName("manualSavedResearchStatus")
-        self.manual_research_status.setWordWrap(True)
-        self.manual_research_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        manual_research_panel.layout.addWidget(self.manual_research_status)
-        self.manual_research_clear_button = QPushButton("清除此保存結果")
-        self.manual_research_clear_button.setProperty("variant", "secondary")
-        self.manual_research_clear_button.clicked.connect(
-            lambda: self.set_manual_saved_research_lane(None)
-        )
-        manual_research_panel.layout.addWidget(self.manual_research_clear_button)
-        self.manual_research_text = QPlainTextEdit()
-        self.manual_research_text.setObjectName("manualSavedResearchDetails")
-        self.manual_research_text.setReadOnly(True)
-        self.manual_research_text.setMinimumHeight(190)
-        self.manual_research_text.setMaximumHeight(380)
-        self.manual_research_text.setPlaceholderText("明選結果後，這裡會顯示原保存日期及研究判讀。")
-        self.manual_research_text.hide()
-        manual_research_panel.layout.addWidget(self.manual_research_text)
-        self.manual_research_clear_button.hide()
-        manual_research_panel.hide()
-        content_layout.addWidget(manual_research_panel)
-
-        position_health_panel, self.position_health_section_title = self._panel_with_title(
-            "持倉健康／退出候選 / Paper Position Health"
-        )
-        self.position_health_panel = position_health_panel
-        self.position_health_summary_label = self._make_state_label()
-        self.position_health_table = self._make_table(self.position_health_model)
-        self.position_health_table.clicked.connect(self._show_position_health_row)
-        self.position_health_table.selectionModel().currentRowChanged.connect(
-            lambda current, _previous: self._show_position_health_row(current)
-        )
-        self.position_health_open_portfolio_button = QPushButton("在模擬帳持倉健康查看此部位")
-        self.position_health_open_portfolio_button.setEnabled(False)
-        self.position_health_open_portfolio_button.setToolTip(
-            "先明選部位；持倉頁重新讀取後，帳本、日期與來源版本相同才定位。"
-        )
-        self.position_health_open_portfolio_button.clicked.connect(
-            self._open_selected_position_health
-        )
-        self.position_health_detail_button = QPushButton("查看 Position Health 技術詳情")
-        self.position_health_detail_button.setProperty("variant", "secondary")
-        self.position_health_detail_button.setCheckable(True)
-        self.position_health_detail_button.setAccessibleName("查看 Position Health 技術詳情")
-        self.position_health_detail_button.setToolTip(
-            "展開來源 hash、available_at、identity、why／why-not 與安全邊界；唯讀。"
-        )
-        self.position_health_detail_button.toggled.connect(
-            self._toggle_position_health_detail
-        )
-        self.position_health_detail_label = self._make_detail_box()
-        self.position_health_detail_label.setVisible(False)
-        position_health_panel.layout.addWidget(self.position_health_summary_label)
-        position_health_panel.layout.addWidget(self.position_health_table)
-        position_health_panel.layout.addWidget(self.position_health_open_portfolio_button)
-        position_health_panel.layout.addWidget(self.position_health_detail_button)
-        position_health_panel.layout.addWidget(self.position_health_detail_label)
-        content_layout.addWidget(position_health_panel)
-
-        drilldown_panel, self.drilldown_section_title = self._panel_with_title("操作下鑽 / Drill-down")
-        drilldown_layout = QHBoxLayout()
-        drilldown_layout.setContentsMargins(0, 0, 0, 0)
-        drilldown_layout.setSpacing(8)
-        self.drilldown_layout = drilldown_layout
-        self.daily_decision_button = self._make_drilldown_button(
-            "開啟市場總覽",
-            self.navigate_to_daily_decision_callback,
-            "切到市場探索的唯一市場總覽；Workbench 不持有第二份 Decision Desk。",
-        )
-        self.market_explore_button = self._make_drilldown_button(
-            "開啟市場探索",
-            self.navigate_to_market_explore_callback,
-            "切到市場探索工作區，供人工研究與比對。",
-        )
-        self.evidence_review_button = self._make_drilldown_button(
-            "開啟證據覆盤",
-            self.navigate_to_evidence_review_callback,
-            "切到策略回測內的證據覆盤，不啟用排程器。",
-        )
-        self.portfolio_button = self._make_drilldown_button(
-            "開啟持倉管理",
-            self.navigate_to_portfolio_callback,
-            "切到持倉管理頁做人工覆盤，不產生買賣建議。",
-        )
-        drilldown_layout.addWidget(self.daily_decision_button)
-        drilldown_layout.addWidget(self.market_explore_button)
-        drilldown_layout.addWidget(self.evidence_review_button)
-        drilldown_layout.addWidget(self.portfolio_button)
-        drilldown_layout.addStretch()
-        drilldown_panel.layout.addLayout(drilldown_layout)
-        content_layout.addWidget(drilldown_panel)
+        self.daily_decision_button = research_sections.daily_decision_button
+        self.drilldown_layout = research_sections.drilldown_layout
+        self.drilldown_section_title = research_sections.drilldown_section_title
+        self.evidence_review_button = research_sections.evidence_review_button
+        self.manual_research_clear_button = research_sections.manual_research_clear_button
+        self.manual_research_panel = research_sections.manual_research_panel
+        self.manual_research_section_title = research_sections.manual_research_section_title
+        self.manual_research_status = research_sections.manual_research_status
+        self.manual_research_text = research_sections.manual_research_text
+        self.market_explore_button = research_sections.market_explore_button
+        self.portfolio_button = research_sections.portfolio_button
+        self.position_health_detail_button = research_sections.position_health_detail_button
+        self.position_health_detail_label = research_sections.position_health_detail_label
+        self.position_health_open_portfolio_button = research_sections.position_health_open_portfolio_button
+        self.position_health_panel = research_sections.position_health_panel
+        self.position_health_section_title = research_sections.position_health_section_title
+        self.position_health_summary_label = research_sections.position_health_summary_label
+        self.position_health_table = research_sections.position_health_table
 
         meta_panel, self.meta_section_title = self._panel_with_title("資料來源 / Workbench Source")
         self.meta_label = QLabel("")
@@ -1310,260 +1117,89 @@ class UnifiedDecisionWorkbenchView(QWidget):
         list_layout.setContentsMargins(0, 0, 0, 0)
         list_layout.setSpacing(6)
 
-        self.advanced_queue_tabs = _WorkbenchTabs()
-        self.advanced_queue_tabs.setObjectName("workbenchAdvancedQueueTabs")
-        self.advanced_queue_tabs.tabBar().setAccessibleName(
-            "待辦與檢視器佇列頁籤"
+        queue = build_queue_tabs(
+            panel_with_title=self._panel_with_title,
+            make_state_label=self._make_state_label, make_table=self._make_table,
+            get_review_model=lambda: self.review_model,
+            get_evidence_feed_model=lambda: self.evidence_feed_model,
+            get_action_item_model=lambda: self.action_item_model,
+            show_detail=lambda model, row: self._show_model_row_detail(model, row),
+            navigate_row=lambda model, row: self._navigate_model_row(model, row),
+            on_current_row=lambda table, index: self._on_queue_current_row(table, index),
+            sync_inspector=self._sync_queue_inspector,
         )
-
-        review_panel, self.review_section_title = self._panel_with_title("今日待判讀 / Today Review Queue")
-        self.review_panel = review_panel
-        self.review_state_label = self._make_state_label()
-        self.review_empty_state = EmptyStatePanel(
-            "目前沒有明確人工判讀項目",
-            "今日待判讀佇列目前為空；請查看背景證據流與每日檢查清單。空佇列不代表風險已確認。",
-        )
-        self.review_table = self._make_table(self.review_model, compact=True)
-        self.review_table.setAccessibleName("今日待判讀")
-        self.review_section_title.hide()
-        self.review_table.clicked.connect(lambda index: self._show_model_row_detail(self.review_model, index.row()))
-        self.review_table.doubleClicked.connect(
-            lambda index: self._navigate_model_row(self.review_model, index.row())
-        )
-        review_panel.layout.addWidget(self.review_state_label)
-        review_panel.layout.addWidget(self.review_empty_state)
-        review_panel.layout.addWidget(self.review_table)
-        self.advanced_queue_tabs.addTab(review_panel, "今日待判讀")
-
-        evidence_feed_panel, self.evidence_feed_section_title = self._panel_with_title(
-            "背景證據流 / Background Evidence Feed"
-        )
-        self.evidence_feed_panel = evidence_feed_panel
-        self.evidence_feed_state_label = self._make_state_label()
-        self.evidence_feed_table = self._make_table(self.evidence_feed_model, compact=True)
-        self.evidence_feed_table.setAccessibleName("背景證據流")
-        self.evidence_feed_section_title.hide()
-        self.evidence_feed_table.clicked.connect(
-            lambda index: self._show_model_row_detail(self.evidence_feed_model, index.row())
-        )
-        self.evidence_feed_table.doubleClicked.connect(
-            lambda index: self._navigate_model_row(self.evidence_feed_model, index.row())
-        )
-        evidence_feed_panel.layout.addWidget(self.evidence_feed_state_label)
-        evidence_feed_panel.layout.addWidget(self.evidence_feed_table)
-        self.advanced_queue_tabs.addTab(evidence_feed_panel, "背景證據流")
-
-        action_item_panel, self.action_item_section_title = self._panel_with_title(
-            "只讀 Action Items / Machine + Manual Queue"
-        )
-        self.action_item_panel = action_item_panel
-        self.action_item_state_label = self._make_state_label()
-        self.action_item_table = self._make_table(self.action_item_model, compact=True)
-        self.action_item_table.setAccessibleName("處理佇列")
-        self.action_item_section_title.hide()
-        self.action_item_table.clicked.connect(
-            lambda index: self._show_model_row_detail(self.action_item_model, index.row())
-        )
-        self.action_item_table.doubleClicked.connect(
-            lambda index: self._navigate_model_row(self.action_item_model, index.row())
-        )
-        action_item_panel.layout.addWidget(self.action_item_state_label)
-        action_item_panel.layout.addWidget(self.action_item_table)
-        self.advanced_queue_tabs.addTab(action_item_panel, "處理佇列")
+        self._queue_tables = queue._queue_tables
+        self.action_item_panel = queue.action_item_panel
+        self.action_item_section_title = queue.action_item_section_title
+        self.action_item_state_label = queue.action_item_state_label
+        self.action_item_table = queue.action_item_table
+        self.advanced_queue_tabs = queue.advanced_queue_tabs
+        self.evidence_feed_panel = queue.evidence_feed_panel
+        self.evidence_feed_section_title = queue.evidence_feed_section_title
+        self.evidence_feed_state_label = queue.evidence_feed_state_label
+        self.evidence_feed_table = queue.evidence_feed_table
+        self.review_empty_state = queue.review_empty_state
+        self.review_panel = queue.review_panel
+        self.review_section_title = queue.review_section_title
+        self.review_state_label = queue.review_state_label
+        self.review_table = queue.review_table
         list_layout.addWidget(self.advanced_queue_tabs)
-        self._queue_tables = (self.review_table, self.evidence_feed_table, self.action_item_table)
-        for table in self._queue_tables:
-            table.selectionModel().currentRowChanged.connect(
-                lambda current, _previous, source=table: self._on_queue_current_row(source, current)
-            )
-        self.advanced_queue_tabs.tabBar().currentChanged.connect(self._sync_queue_inspector)
 
-        detail_panel, self.detail_section_title = self._panel_with_title("詳情檢視 / Inspector")
-        detail_panel.setMinimumWidth(0)
-        self.detail_panel = detail_panel
-        self.detail_title_label = QLabel("尚未選取項目")
-        detail_title_font = QFont()
-        detail_title_font.setPointSize(13)
-        detail_title_font.setBold(True)
-        self.detail_title_label.setFont(detail_title_font)
-        self.detail_title_label.setWordWrap(True)
-        self.detail_title_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.detail_title_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary};")
-        self.detail_status_label = QLabel("")
-        self.detail_status_label.setWordWrap(True)
-        self.detail_status_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.detail_status_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 700;"
+        inspector = build_detail_inspector(
+            self._panel_with_title, self._make_detail_box,
+            self._open_selected_detail_target, self._toggle_detail_technical,
         )
-        self.detail_body_label = QLabel("")
-        self.detail_body_label.setWordWrap(True)
-        self.detail_body_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.detail_body_label.setStyleSheet(
-            f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; padding: 10px; line-height: 135%;"
-        )
-        self.detail_drilldown_button = QPushButton("開啟下鑽")
-        self.detail_drilldown_button.setProperty("variant", "secondary")
-        self.detail_drilldown_button.clicked.connect(self._open_selected_detail_target)
-        self._selected_detail_target = ""
-        self._selected_detail_item = None
-        detail_panel.layout.addWidget(self.detail_title_label)
-        detail_header_row = QWidget()
-        detail_header_layout = QHBoxLayout(detail_header_row)
-        detail_header_layout.setContentsMargins(0, 0, 0, 0)
-        detail_header_layout.setSpacing(8)
-        self.detail_status_badge = QLabel("")
-        self.detail_status_badge.setAlignment(Qt.AlignCenter)
-        self.detail_status_badge.setMinimumHeight(26)
-        detail_header_layout.addWidget(self.detail_status_badge, 0)
-        detail_header_layout.addWidget(self.detail_status_label, 1)
-        detail_panel.layout.addWidget(detail_header_row)
+        self._selected_detail_item = inspector._selected_detail_item
+        self._selected_detail_target = inspector._selected_detail_target
+        self.detail_body_label = inspector.detail_body_label
+        self.detail_diagnostics_box = inspector.detail_diagnostics_box
+        self.detail_drilldown_button = inspector.detail_drilldown_button
+        self.detail_panel = inspector.detail_panel
+        self.detail_section_title = inspector.detail_section_title
+        self.detail_source_box = inspector.detail_source_box
+        self.detail_status_badge = inspector.detail_status_badge
+        self.detail_status_label = inspector.detail_status_label
+        self.detail_summary_box = inspector.detail_summary_box
+        self.detail_technical_button = inspector.detail_technical_button
+        self.detail_title_label = inspector.detail_title_label
+        detail_panel = self.detail_panel
 
-        self.detail_summary_box = self._make_detail_box()
-        self.detail_source_box = self._make_detail_box()
-        self.detail_diagnostics_box = self._make_detail_box()
-        detail_panel.layout.addWidget(self.detail_summary_box)
-        detail_panel.layout.addWidget(self.detail_source_box)
-        detail_panel.layout.addWidget(self.detail_diagnostics_box)
-        self.detail_body_label.setVisible(False)
-        self.detail_technical_button = QPushButton("查看技術欄位（DTO raw）")
-        self.detail_technical_button.setProperty("variant", "secondary")
-        self.detail_technical_button.setCheckable(True)
-        self.detail_technical_button.setAccessibleName("查看 Workbench 技術欄位")
-        self.detail_technical_button.setAccessibleDescription(
-            "展開既有 DTO 的來源追蹤、診斷、代碼與欄位可用性；不會執行查詢或計算。"
-        )
-        self.detail_technical_button.toggled.connect(self._toggle_detail_technical)
-        detail_panel.layout.addWidget(self.detail_drilldown_button)
-        detail_panel.layout.insertWidget(
-            detail_panel.layout.indexOf(self.detail_drilldown_button),
-            self.detail_body_label,
-        )
-        detail_panel.layout.insertWidget(
-            detail_panel.layout.indexOf(self.detail_drilldown_button),
-            self.detail_technical_button,
-        )
         primary_layout.addWidget(list_column, 3, Qt.AlignTop)
         primary_layout.addWidget(detail_panel, 2, Qt.AlignTop)
 
-        operating_loop_panel = CollapsibleSectionPanel(
-            "操作節奏 / Read-only Operating Loop",
-            collapsed=True,
-            subtitle="每日盤後依序檢視的步驟狀態",
+        diagnostics = build_diagnostics_sections(
+            content_layout, self._panel_with_title, self._make_state_label,
+            self._make_table, lambda: self.evidence_model,
+            lambda model, row: self._show_diagnostic_row(model, row),
         )
-        self.operating_loop_collapsible = operating_loop_panel
-        self.operating_loop_section_title = operating_loop_panel.title_label
-        self.operating_loop_state_label = self._make_state_label()
-        self.operating_loop_progress_host = QFrame()
-        self.operating_loop_progress_host.setObjectName("workbenchOperatingLoopProgress")
-        self.operating_loop_progress_host.setStyleSheet(
-            f"#workbenchOperatingLoopProgress {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
-        )
-        self.operating_loop_progress_layout = QVBoxLayout(self.operating_loop_progress_host)
-        self.operating_loop_progress_layout.setContentsMargins(10, 6, 10, 6)
-        self.operating_loop_progress_layout.setSpacing(4)
-        self.operating_loop_progress_host.hide()
-        self.operating_loop_list = QWidget()
-        self.operating_loop_list_layout = QVBoxLayout(self.operating_loop_list)
-        self.operating_loop_list_layout.setContentsMargins(0, 0, 0, 0)
-        self.operating_loop_list_layout.setSpacing(6)
-        operating_loop_panel.content_layout.addWidget(self.operating_loop_state_label)
-        operating_loop_panel.content_layout.addWidget(self.operating_loop_progress_host)
-        operating_loop_panel.content_layout.addWidget(self.operating_loop_list)
-        content_layout.addWidget(operating_loop_panel)
-
-        evidence_panel = CollapsibleSectionPanel(
-            "證據與品質 / Evidence Mode",
-            collapsed=True,
-            subtitle="核對資料來源品質、PIT 邊界與成熟度追蹤",
-        )
-        self.evidence_collapsible = evidence_panel
-        self.evidence_section_title = evidence_panel.title_label
-        self.evidence_quality_bar_host = QFrame()
-        self.evidence_quality_bar_host.setObjectName("workbenchEvidenceQualityBar")
-        self.evidence_quality_bar_host.setStyleSheet(
-            f"#workbenchEvidenceQualityBar {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
-        )
-        self.evidence_quality_bar_layout = QVBoxLayout(self.evidence_quality_bar_host)
-        self.evidence_quality_bar_layout.setContentsMargins(10, 6, 10, 6)
-        self.evidence_quality_bar_layout.setSpacing(4)
-        self.evidence_quality_bar_host.hide()
-        self.evidence_maturity_host = QWidget()
-        self.evidence_maturity_layout = QVBoxLayout(self.evidence_maturity_host)
-        self.evidence_maturity_layout.setContentsMargins(0, 0, 0, 0)
-        self.evidence_maturity_host.hide()
-
-        self.evidence_summary_row = QWidget()
-        evidence_summary_layout = QHBoxLayout(self.evidence_summary_row)
-        evidence_summary_layout.setContentsMargins(0, 0, 0, 0)
-        evidence_summary_layout.setSpacing(10)
-        self.evidence_summary_layout = evidence_summary_layout
-        self.evidence_boundary_card = MetricCard("邊界與 Gate 摘要", "")
-        self.evidence_coverage_card = MetricCard("覆蓋率與缺口", "")
-        self.evidence_boundary_card.value_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px; "
-            "font-weight: normal; line-height: 145%;"
-        )
-        self.evidence_coverage_card.value_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px; "
-            "font-weight: normal; line-height: 145%;"
-        )
-        self.evidence_boundary_card.value_label.setWordWrap(True)
-        self.evidence_coverage_card.value_label.setWordWrap(True)
-        evidence_summary_layout.addWidget(self.evidence_boundary_card, 1)
-        evidence_summary_layout.addWidget(self.evidence_coverage_card, 1)
-
-        self.evidence_table = self._make_table(self.evidence_model, compact=True)
-        self.evidence_table.clicked.connect(lambda index: self._show_diagnostic_row(self.evidence_model, index.row()))
-        self.evidence_table.selectionModel().currentRowChanged.connect(
-            lambda current, _previous: self._show_diagnostic_row(self.evidence_model, current.row())
-        )
-        evidence_panel.content_layout.addWidget(self.evidence_maturity_host)
-        evidence_panel.content_layout.addWidget(self.evidence_quality_bar_host)
-        evidence_panel.content_layout.addWidget(self.evidence_summary_row)
-        evidence_panel.content_layout.addWidget(self.evidence_table)
-        content_layout.addWidget(evidence_panel)
-
-        rehearsal_panel, self.evidence_rehearsal_section_title = self._panel_with_title(
-            "工程預演狀態 / Evidence Rehearsal"
-        )
-        self.evidence_rehearsal_summary_label = self._make_state_label()
-        self.evidence_rehearsal_detail_label = self._make_state_label()
-        rehearsal_panel.layout.addWidget(self.evidence_rehearsal_summary_label)
-        rehearsal_panel.layout.addWidget(self.evidence_rehearsal_detail_label)
-        content_layout.addWidget(rehearsal_panel)
-
-        checklist_panel = CollapsibleSectionPanel(
-            "每日檢查清單 / Daily Checklist",
-            collapsed=True,
-            subtitle="逐項確認今日前置條件是否齊備",
-        )
-        self.checklist_collapsible = checklist_panel
-        self.checklist_section_title = checklist_panel.title_label
-        self.checklist_progress_host = QFrame()
-        self.checklist_progress_host.setObjectName("workbenchChecklistProgress")
-        self.checklist_progress_host.setStyleSheet(
-            f"#workbenchChecklistProgress {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
-        )
-        self.checklist_progress_layout = QVBoxLayout(self.checklist_progress_host)
-        self.checklist_progress_layout.setContentsMargins(10, 6, 10, 6)
-        self.checklist_progress_layout.setSpacing(4)
-        self.checklist_progress_host.hide()
-        self.checklist_list = QWidget()
-        self.checklist_list_layout = QVBoxLayout(self.checklist_list)
-        self.checklist_list_layout.setContentsMargins(0, 0, 0, 0)
-        self.checklist_list_layout.setSpacing(6)
-        self.checklist_passed_panel = CollapsibleSectionPanel(
-            "已通過項目", collapsed=True, accent_color=MIDNIGHT_ANALYST.success,
-        )
-        checklist_panel.content_layout.addWidget(self.checklist_progress_host)
-        checklist_panel.content_layout.addWidget(self.checklist_list)
-        checklist_panel.content_layout.addWidget(self.checklist_passed_panel)
-        content_layout.addWidget(checklist_panel)
+        self.checklist_collapsible = diagnostics.checklist_collapsible
+        self.checklist_list = diagnostics.checklist_list
+        self.checklist_list_layout = diagnostics.checklist_list_layout
+        self.checklist_passed_panel = diagnostics.checklist_passed_panel
+        self.checklist_progress_host = diagnostics.checklist_progress_host
+        self.checklist_progress_layout = diagnostics.checklist_progress_layout
+        self.checklist_section_title = diagnostics.checklist_section_title
+        self.evidence_boundary_card = diagnostics.evidence_boundary_card
+        self.evidence_collapsible = diagnostics.evidence_collapsible
+        self.evidence_coverage_card = diagnostics.evidence_coverage_card
+        self.evidence_maturity_host = diagnostics.evidence_maturity_host
+        self.evidence_maturity_layout = diagnostics.evidence_maturity_layout
+        self.evidence_quality_bar_host = diagnostics.evidence_quality_bar_host
+        self.evidence_quality_bar_layout = diagnostics.evidence_quality_bar_layout
+        self.evidence_rehearsal_detail_label = diagnostics.evidence_rehearsal_detail_label
+        self.evidence_rehearsal_section_title = diagnostics.evidence_rehearsal_section_title
+        self.evidence_rehearsal_summary_label = diagnostics.evidence_rehearsal_summary_label
+        self.evidence_section_title = diagnostics.evidence_section_title
+        self.evidence_summary_layout = diagnostics.evidence_summary_layout
+        self.evidence_summary_row = diagnostics.evidence_summary_row
+        self.evidence_table = diagnostics.evidence_table
+        self.operating_loop_collapsible = diagnostics.operating_loop_collapsible
+        self.operating_loop_list = diagnostics.operating_loop_list
+        self.operating_loop_list_layout = diagnostics.operating_loop_list_layout
+        self.operating_loop_progress_host = diagnostics.operating_loop_progress_host
+        self.operating_loop_progress_layout = diagnostics.operating_loop_progress_layout
+        self.operating_loop_section_title = diagnostics.operating_loop_section_title
+        self.operating_loop_state_label = diagnostics.operating_loop_state_label
 
         warnings_panel = CollapsibleSectionPanel(
             "警告與降級來源",
@@ -2238,64 +1874,11 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self.daily_metrics_layout.setContentsMargins(0, 0, 0, 0)
         self.daily_metrics_layout.setSpacing(8)
         self.daily_market_card = MetricCard("市場", "等待")
-        self.daily_market_kpi_labels: dict[str, QLabel] = {}
-        market_guided_row = self.guided_priority_rows["market"]
-        market_guided_layout = cast(QBoxLayout, market_guided_row.layout())
-        self.daily_market_footer_label = QLabel("等待市場資料", market_guided_row)
-        self.daily_market_footer_label.setObjectName("dailyMarketKpiFooter")
-        self.daily_market_footer_label.setWordWrap(True)
-        self.daily_market_footer_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;"
-        )
-        market_kpi_row = QWidget(market_guided_row)
-        market_kpi_row.setObjectName("dailyMarketKpiRow")
-        market_kpi_layout = QHBoxLayout(market_kpi_row)
-        market_kpi_layout.setContentsMargins(0, 2, 0, 0)
-        market_kpi_layout.setSpacing(8)
-        for key, label, marker in (
-            ("advancing", "上漲", "▲"),
-            ("declining", "下跌", "▼"),
-            ("unchanged", "平盤", "平"),
-        ):
-            cell = QWidget(market_kpi_row)
-            cell_layout = QVBoxLayout(cell)
-            cell_layout.setContentsMargins(0, 0, 0, 0)
-            cell_layout.setSpacing(1)
-            caption = QLabel(f"{marker} {label}", cell)
-            caption.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;")
-            number = QLabel("—", cell)
-            number.setObjectName(f"dailyMarketKpi_{key}")
-            number.setAccessibleName(f"市場{label}家數")
-            number.setStyleSheet(
-                f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 17pt; font-weight: 700;"
-            )
-            cell_layout.addWidget(caption)
-            cell_layout.addWidget(number)
-            market_kpi_layout.addWidget(cell, 1)
-            self.daily_market_kpi_labels[key] = number
-        breadth_ratio_cell = QWidget(market_kpi_row)
-        breadth_ratio_layout = QVBoxLayout(breadth_ratio_cell)
-        breadth_ratio_layout.setContentsMargins(0, 0, 0, 0)
-        breadth_ratio_layout.setSpacing(1)
-        breadth_ratio_caption = QLabel("上漲占漲跌股比", breadth_ratio_cell)
-        breadth_ratio_caption.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9pt;"
-        )
-        self.daily_market_breadth_ratio_label = QLabel("未提供", breadth_ratio_cell)
-        self.daily_market_breadth_ratio_label.setObjectName("dailyMarketBreadthRatio")
-        self.daily_market_breadth_ratio_label.setAccessibleName("上漲占漲跌股比")
-        self.daily_market_breadth_ratio_label.setToolTip(
-            "分母為上漲與下跌家數，不含平盤；僅顯示來源 DTO 原值。"
-        )
-        self.daily_market_breadth_ratio_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 13pt; font-weight: 700;"
-        )
-        breadth_ratio_layout.addWidget(breadth_ratio_caption)
-        breadth_ratio_layout.addWidget(self.daily_market_breadth_ratio_label)
-        market_kpi_layout.addWidget(breadth_ratio_cell, 1)
-        market_guided_layout.insertWidget(1, market_kpi_row)
-        market_guided_layout.insertWidget(2, self.daily_market_footer_label)
-        self.daily_market_kpi_row = market_kpi_row
+        market_widgets = build_market_breadth_widgets(self.guided_priority_rows["market"])
+        self.daily_market_kpi_labels = market_widgets.daily_market_kpi_labels
+        self.daily_market_footer_label = market_widgets.daily_market_footer_label
+        self.daily_market_breadth_ratio_label = market_widgets.daily_market_breadth_ratio_label
+        self.daily_market_kpi_row = market_widgets.daily_market_kpi_row
         self.daily_industry_card = MetricCard("產業", "等待")
         self.daily_candidate_card = MetricCard("研究候選", "等待")
         self.daily_portfolio_card = MetricCard("持倉", "等待")
@@ -2364,133 +1947,29 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
         journey_details_layout.addWidget(self.daily_candidate_detail_label)
 
-        source_details_row = QWidget()
-        self.daily_source_details_row = source_details_row
-        source_details_layout = QHBoxLayout(source_details_row)
-        source_details_layout.setContentsMargins(0, 0, 0, 0)
-        source_details_layout.setSpacing(8)
-        source_details_label = QLabel("來源核對")
-        source_details_label.setAccessibleName("每日推薦來源核對區")
-        source_details_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700;"
+        source_controls = build_daily_source_controls(
+            journey_details_layout, panel, SimpleNamespace(
+                _on_daily_candidate_selection_changed=self._on_daily_candidate_selection_changed,
+                _open_daily_candidate_advice=self._open_daily_candidate_advice,
+                _open_daily_candidate_research=self._open_daily_candidate_research,
+                _open_daily_saved_result=self._open_daily_saved_result,
+                _toggle_daily_detail=self._toggle_daily_detail,
+                navigate_to_drilldown_target=self.navigate_to_drilldown_target,
+                select_subtab=self.select_subtab,
+            ),
         )
-        source_details_layout.addWidget(source_details_label)
-        self.daily_detail_button = QToolButton()
-        self.daily_detail_button.setObjectName("dailySourceDetailsToggle")
-        self.daily_detail_button.setAutoRaise(True)
-        self.daily_detail_button.setCheckable(True)
-        self.daily_detail_button.setToolButtonStyle(
-            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
-        )
-        self.daily_detail_button.setArrowType(Qt.ArrowType.RightArrow)
-        self.daily_detail_button.setText("展開來源／範圍／排除")
-        self.daily_detail_button.setAccessibleName(
-            "展開每日來源詳情：本次推薦來源、候選範圍、篩選與排除"
-        )
-        self.daily_detail_button.setToolTip(
-            "查看本次推薦結果、來源、候選範圍、篩選排除及證據狀態。唯讀，不會重新執行推薦。"
-        )
-        self.daily_detail_button.toggled.connect(self._toggle_daily_detail)
-        source_details_layout.addWidget(self.daily_detail_button)
-        source_details_layout.addStretch(1)
-        journey_details_layout.addWidget(source_details_row)
-
-        candidate_selector_row = QWidget()
-        self.home_candidate_selector_row = candidate_selector_row
-        candidate_selector_layout = QHBoxLayout(candidate_selector_row)
-        candidate_selector_layout.setContentsMargins(0, 0, 0, 0)
-        candidate_selector_layout.setSpacing(8)
-        candidate_selector_label = QLabel("研究股票")
-        candidate_selector_label.setAccessibleName("每日候選研究股票選擇說明")
-        self.daily_candidate_selector = QComboBox()
-        self.daily_candidate_selector.setAccessibleName("每日候選研究股票明選")
-        self.daily_candidate_selector.setMinimumContentsLength(10)
-        self.daily_candidate_selector.setMinimumWidth(0)
-        self.daily_candidate_selector.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.daily_candidate_selector.addItem("請選擇研究股票", None)
-        self.daily_candidate_selector.setEnabled(False)
-        self.daily_candidate_selector.currentIndexChanged.connect(
-            self._on_daily_candidate_selection_changed
-        )
-        candidate_selector_layout.addWidget(candidate_selector_label)
-        candidate_selector_layout.addWidget(self.daily_candidate_selector, 1)
-        journey_details_layout.addWidget(candidate_selector_row)
-
-        actions_row = QWidget()
-        self.daily_action_row = actions_row
-        self.daily_action_layout = QHBoxLayout(actions_row)
-        self.daily_action_layout.setContentsMargins(0, 0, 0, 0)
-        self.daily_action_layout.setSpacing(8)
-        self.daily_candidate_button = QPushButton("開啟候選研究報告")
-        self.daily_candidate_button.setProperty("variant", "primary")
-        self.daily_candidate_button.setStyleSheet(
-            f"QPushButton:disabled {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"color: {MIDNIGHT_ANALYST.text_muted}; border-color: {MIDNIGHT_ANALYST.border}; }}"
-        )
-        self.daily_candidate_button.setAccessibleName("開啟每日候選個股研究報告")
-        self.daily_candidate_button.setToolTip(
-            "以每日候選的股票代號、決策日與來源 identity 開啟既有個股研究報告；不新增觀察清單。"
-        )
-        self.daily_candidate_button.clicked.connect(self._open_daily_candidate_research)
-        candidate_selector_layout.addWidget(self.daily_candidate_button)
-        self.daily_saved_result_button = QPushButton("讀回這筆保存的推薦結果")
-        self.daily_saved_result_button.setProperty("variant", "secondary")
-        self.daily_saved_result_button.setEnabled(False)
-        self.daily_saved_result_button.setStyleSheet(
-            f"QPushButton:disabled {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"color: {MIDNIGHT_ANALYST.text_muted}; border-color: {MIDNIGHT_ANALYST.border}; }}"
-        )
-        self.daily_saved_result_button.setAccessibleName("明選原保存推薦結果唯讀回訪")
-        self.daily_saved_result_button.setToolTip(
-            "只按原結果ID讀回保存時的候選與日期；不是今日推薦，不重跑分析或補齊缺資料。"
-        )
-        self.daily_saved_result_button.clicked.connect(self._open_daily_saved_result)
-        self.daily_saved_result_row = QWidget(panel)
-        self.daily_saved_result_row.setObjectName("dailySavedRecommendationRow")
-        saved_result_layout = QHBoxLayout(self.daily_saved_result_row)
-        saved_result_layout.setContentsMargins(0, 0, 0, 0)
-        saved_result_layout.setSpacing(8)
-        saved_result_label = QLabel("回訪原保存結果")
-        saved_result_label.setAccessibleName("回訪原保存推薦結果入口")
-        saved_result_layout.addWidget(saved_result_label)
-        saved_result_layout.addWidget(self.daily_saved_result_button)
-        saved_result_layout.addStretch(1)
-        self.daily_saved_result_row.hide()
-        journey_details_layout.addWidget(self.daily_saved_result_row)
-        self.daily_watchlist_button = QPushButton("查看既有觀察清單")
-        self.daily_watchlist_button.setProperty("variant", "secondary")
-        self.daily_watchlist_button.setAccessibleName("查看既有觀察清單")
-        self.daily_watchlist_button.setToolTip(
-            "查看既有觀察清單；Workbench 不會因每日候選自動新增或修改清單。"
-        )
-        self.daily_watchlist_button.clicked.connect(
-            lambda: self.navigate_to_drilldown_target("watchlist")
-        )
-        self.daily_evidence_button = QPushButton("查看證據成熟度")
-        self.daily_evidence_button.setProperty("variant", "secondary")
-        self.daily_evidence_button.setAccessibleName("查看每日證據成熟度")
-        self.daily_evidence_button.setToolTip(
-            "切到既有證據頁查看範圍、身份與各成熟度窗口；不執行重算。"
-        )
-        self.daily_evidence_button.clicked.connect(lambda: self.select_subtab("Evidence"))
-        self.daily_candidate_advice_button = QPushButton("查看這檔策略判讀")
-        self.daily_candidate_advice_button.setProperty("variant", "secondary")
-        self.daily_candidate_advice_button.setAccessibleName("查看所選每日候選的同源策略判讀")
-        self.daily_candidate_advice_button.setToolTip(
-            "只在 Advice 列與所選候選的 result ID、股票、決策日及資料日完全相同時開啟；"
-            "不相符、缺值或重複時不跳轉，也不推定有建議。"
-        )
-        self.daily_candidate_advice_button.setEnabled(False)
-        self.daily_candidate_advice_button.hide()
-        self.daily_candidate_advice_button.clicked.connect(self._open_daily_candidate_advice)
-        for button in (
-            self.daily_watchlist_button,
-            self.daily_evidence_button,
-        ):
-            self.daily_action_layout.addWidget(button)
-        self.daily_action_layout.addStretch()
-        journey_details_layout.addWidget(actions_row)
-
+        self.daily_source_details_row = source_controls.daily_source_details_row
+        self.daily_detail_button = source_controls.daily_detail_button
+        self.home_candidate_selector_row = source_controls.home_candidate_selector_row
+        self.daily_candidate_selector = source_controls.daily_candidate_selector
+        self.daily_action_row = source_controls.daily_action_row
+        self.daily_action_layout = source_controls.daily_action_layout
+        self.daily_candidate_button = source_controls.daily_candidate_button
+        self.daily_saved_result_button = source_controls.daily_saved_result_button
+        self.daily_saved_result_row = source_controls.daily_saved_result_row
+        self.daily_watchlist_button = source_controls.daily_watchlist_button
+        self.daily_evidence_button = source_controls.daily_evidence_button
+        self.daily_candidate_advice_button = source_controls.daily_candidate_advice_button
         self.daily_trace_label = self._make_detail_box()
         self.daily_trace_label.setObjectName("dailyJourneyTrace")
         self.daily_trace_label.setTextFormat(Qt.RichText)
@@ -2516,167 +1995,35 @@ class UnifiedDecisionWorkbenchView(QWidget):
         parent_layout.addWidget(panel)
 
     def _render_daily_investment_journey(
-        self,
-        daily: WorkbenchDailyEvidence | None,
+        self, daily: WorkbenchDailyEvidence | None,
     ) -> None:
         self._daily_investment_evidence = daily
-        self._populate_daily_candidate_selector(daily)
-        self.daily_detail_button.blockSignals(True)
-        self.daily_detail_button.setChecked(False)
-        self.daily_detail_button.blockSignals(False)
-        self._toggle_daily_detail(False)
-        self.daily_trace_advanced_panel.set_collapsed(True)
-        if daily is None:
-            self.daily_conclusion_label.setText("研究狀態：等待工作台資料載入。")
-            self.daily_conclusion_label.setToolTip("")
-            self.daily_state_label.setText(
-                "狀態：未知｜決策日：未知｜資料日：未知；尚未取得可用資料，不推定沒有候選或風險。"
-            )
-            self._style_daily_state("unknown")
-            for card in (
-                self.daily_market_card,
-                self.daily_industry_card,
-                self.daily_candidate_card,
-                self.daily_portfolio_card,
-            ):
-                card.value_label.setText("等待")
-            self.daily_market_card.value_label.setText("市場狀態待確認")
-            self.daily_industry_card.setToolTip("產業來源尚未載入；狀態未知。")
-            self.daily_portfolio_card.setToolTip(
-                "持倉來源尚未載入；狀態未知。持倉摘要若有載入，代表保存快照而非即時帳本。"
-            )
-            self._render_home_market_metrics(None)
-            self.daily_journey_label.setText(
-                "主要下一步：重新整理目前狀態。資料不足與缺值不代表風險已排除。"
-            )
-            for _card, value in self.daily_journey_status_cards.values():
-                value.setText("尚未載入；請先確認每日資料。")
-                value.setToolTip(value.text())
-                value.setAccessibleDescription(value.text())
-            self.daily_candidate_detail_label.setText(
-                "候選資料日：未提供｜來源品質：未知｜來源識別：未提供。"
-                "空白不等於沒有候選；下方可展開來源核對。"
-            )
-            self._sync_daily_candidate_open_controls()
-            self.daily_watchlist_button.setEnabled(False)
-            self.daily_evidence_button.setEnabled(False)
-            self.daily_detail_button.setEnabled(False)
-            self.daily_trace_label.setText(
-                _daily_trace_sections_html("每日來源詳情：尚未有可信 DTO。")
-            )
-            self.daily_trace_advanced_text.setText(
-                "進階來源追蹤：尚未有可信 DTO。"
-            )
-            return
-
-        tone_status = daily.status
-        headline = str(daily.headline or "未提供")
-        for prefix in (f"{daily.decision_date}：", f"{daily.decision_date}:"):
-            if headline.startswith(prefix):
-                headline = headline[len(prefix):].lstrip()
-                break
-        stale_marker = "資料已過期｜" if (
-            self._dashboard_stale
-            or str(daily.status).strip().lower() in {"stale", "future_blocked"}
-        ) else ""
-        self.daily_conclusion_label.setText(
-            f"研究追蹤（非市場結論）｜{stale_marker}決策日 {daily.decision_date}｜"
-            f"{headline.replace('今日', '該日')}"
-        )
-        self.daily_conclusion_label.setToolTip(f"來源原文：{daily.headline}")
-        created_at = str(daily.decision_snapshot_created_at or "")
-        created_display = created_at.replace("T", " ")[:16] or "時間未知"
-        shared_snapshot_status = (
-            f"與每日決策共用保存版｜保存時間 {created_display}"
-            if daily.decision_snapshot_id
-            else "目前沒有首頁與每日決策共用的保存版本。"
-        )
-        self.daily_state_label.setText(
-            f"狀態：{_daily_quality_text(daily.status)}｜"
-            f"決策日：{daily.decision_date}｜資料日：{daily.data_as_of_date or '未知'}｜"
-            f"候選僅供人工研究，非交易指令。\n{shared_snapshot_status}"
-        )
-        self._style_daily_state(tone_status)
-        self.daily_market_card.value_label.setText(
-            _compact_daily_text(_home_market_reason(daily.market_summary))
-        )
-        self.daily_industry_card.value_label.setText(
-            _daily_summary_surface_text(daily.industry_summary)
-        )
-        self.daily_industry_card.setToolTip(
-            f"來源原文：{daily.industry_summary or '未提供'}"
-        )
-        candidate_status = str(daily.candidate_status or "unknown").strip().lower()
-        candidate_count = (
-            f"{daily.candidate_count} 檔"
-            if candidate_status in {"candidate", "candidate_degraded"}
-            else "檔數未知"
-        )
-        self.daily_candidate_card.value_label.setText(
-            f"{candidate_count}\n{_daily_candidate_surface_status(daily)}"
-        )
-        self.daily_portfolio_card.value_label.setText(
-            _daily_summary_surface_text(daily.portfolio_summary)
-        )
-        self.daily_portfolio_card.setToolTip(
-            "持倉狀態來自已保存的快照，不是即時帳本。\n"
-            f"來源原文：{daily.portfolio_summary or '未提供'}"
-        )
-        evidence_line = _daily_evidence_surface_line(daily)
-        learning_line = _daily_learning_surface_line(daily.learning, daily.learning_projection)
-        next_action = _home_next_action(daily.next_action)
-        journey_lines = [f"主要下一步：{next_action}"]
-        fallback_line = _daily_research_fallback_line(daily.research_fallback)
-        self.daily_journey_label.setText("\n".join(journey_lines))
-        for key, line in (
-            ("evidence", evidence_line),
-            ("learning", learning_line),
-            ("fallback", fallback_line or "目前沒有額外研究限制。"),
-        ):
-            value = self.daily_journey_status_cards[key][1]
-            value.setText(line)
-            value.setToolTip(line)
-            value.setAccessibleDescription(line)
-        reasons = (
-            "逐股原始理由請看上方候選列。"
-            if daily.candidate_count or daily.candidate_symbols or daily.candidate_reasons
-            else "目前無候選列或來源理由可供檢視。"
-        )
-        self.daily_candidate_detail_label.setText(
-            f"候選資料日：{daily.candidate_data_date or '未提供'}｜"
-            f"來源品質：{_daily_quality_text(daily.candidate_quality)}｜"
-            f"來源識別：{'已提供' if daily.candidate_source_id else '未提供'}。\n"
-            f"{reasons} 空白不等於沒有候選。候選僅供研究，不代表已驗證、可成交或應下單。"
-            + (
-                "候選資料日期未提供；為保留原來源時點，不能開啟這筆個股研究。"
-                if daily.candidate_symbols and not daily.candidate_data_date
-                else ""
-            )
-        )
-        self._sync_daily_candidate_open_controls()
-        self.daily_watchlist_button.setEnabled(self.navigate_to_watchlist_callback is not None)
-        self.daily_evidence_button.setEnabled(True)
-        self.daily_detail_button.setEnabled(
-            bool(
-                daily.source_trace
-                or daily.diagnostics
-                or daily.candidate_result_id
-                or daily.candidate_source_id
-                or daily.candidate_source_snapshot_id
-                or daily.candidate_data_date
-                or daily.candidate_requested_count is not None
-                or daily.candidate_degraded_count is not None
-                or daily.candidate_missing_count is not None
-                or daily.candidate_exclusion_summaries
-                or daily.evidence_windows
-            )
-        )
-        self.daily_trace_label.setText(
-            _daily_trace_sections_html(self._format_daily_trace(daily))
-        )
-        self.daily_trace_advanced_text.setText(
-            self._format_daily_advanced_trace(daily)
-        )
+        render_daily_journey(daily, SimpleNamespace(
+            _dashboard_stale=self._dashboard_stale,
+            _format_daily_advanced_trace=self._format_daily_advanced_trace,
+            _format_daily_trace=self._format_daily_trace,
+            _populate_daily_candidate_selector=self._populate_daily_candidate_selector,
+            _render_home_market_metrics=self._render_home_market_metrics,
+            _style_daily_state=self._style_daily_state,
+            _sync_daily_candidate_open_controls=self._sync_daily_candidate_open_controls,
+            _toggle_daily_detail=self._toggle_daily_detail,
+            daily_candidate_card=self.daily_candidate_card,
+            daily_candidate_detail_label=self.daily_candidate_detail_label,
+            daily_conclusion_label=self.daily_conclusion_label,
+            daily_detail_button=self.daily_detail_button,
+            daily_evidence_button=self.daily_evidence_button,
+            daily_industry_card=self.daily_industry_card,
+            daily_journey_label=self.daily_journey_label,
+            daily_journey_status_cards=self.daily_journey_status_cards,
+            daily_market_card=self.daily_market_card,
+            daily_portfolio_card=self.daily_portfolio_card,
+            daily_state_label=self.daily_state_label,
+            daily_trace_advanced_panel=self.daily_trace_advanced_panel,
+            daily_trace_advanced_text=self.daily_trace_advanced_text,
+            daily_trace_label=self.daily_trace_label,
+            daily_watchlist_button=self.daily_watchlist_button,
+            navigate_to_watchlist_callback=self.navigate_to_watchlist_callback,
+        ))
 
     @staticmethod
     def _daily_candidate_source_identity(
@@ -2901,145 +2248,10 @@ class UnifiedDecisionWorkbenchView(QWidget):
         )
 
     def _format_daily_trace(self, daily: WorkbenchDailyEvidence) -> str:
-        horizon_lines = [
-            f"• {item.window_days} 日：總數 {item.total}｜已就緒 {item.ready}｜"
-            f"待成熟 {item.pending}｜缺漏 {item.missing}"
-            for item in daily.evidence_windows
-        ] or ["目前未提供證據成熟度觀察。"]
-        lines = [
-            "本次每日來源（唯讀）",
-            "本次結果",
-            f"候選：{daily.stock_summary or '未提供'}｜"
-            f"狀態：{display_workbench_value(daily.candidate_status or 'unknown')}",
-            f"決策日：{daily.decision_date or '未知'}｜行情資料日：{daily.data_as_of_date or '未知'}",
-            f"結果 ID：{daily.candidate_result_id or '未知'}",
-            "候選來源與範圍",
-            f"來源 ID：{daily.candidate_source_id or '未提供'}｜"
-            f"候選資料日：{daily.candidate_data_date or '未提供'}｜"
-            f"品質：{_daily_quality_text(daily.candidate_quality)}",
-            f"要求檔數：{daily.candidate_requested_count if daily.candidate_requested_count is not None else '未提供'}｜"
-            f"降級檔數：{daily.candidate_degraded_count if daily.candidate_degraded_count is not None else '未提供'}｜"
-            f"缺漏檔數：{daily.candidate_missing_count if daily.candidate_missing_count is not None else '未提供'}",
-            "全市場分母：未提供；這些筆數只代表候選來源範圍，不代表全市場覆蓋率。",
-            "篩選與排除",
-        ]
-        if daily.candidate_exclusion_summaries:
-            lines.extend(
-                f"• {summary}" for summary in daily.candidate_exclusion_summaries
-            )
-        else:
-            lines.append("來源未提供可顯示的排除摘要；不能據此判定沒有排除。")
-        lines.extend(
-            (
-                "證據成熟度觀察",
-                *horizon_lines,
-            )
-        )
-        return "\n".join(lines)
+        return _format_daily_trace(daily)
 
     def _format_daily_advanced_trace(self, daily: WorkbenchDailyEvidence) -> str:
-        lines = [
-            "來源與事件追蹤（技術欄位）",
-            f"證據事件：總數 {daily.evidence_event_count}；每日 {daily.evidence_daily_event_count}；"
-            f"身份不完整略過 {daily.evidence_skipped_incomplete_identity}",
-            "來源識別",
-            f"候選來源 ID：{daily.candidate_source_id or '未知'}；"
-            f"來源 snapshot ID：{daily.candidate_source_snapshot_id or '未知'}",
-            f"候選身份：{'；'.join(daily.candidate_identity) or '未知'}",
-            f"證據範圍：{daily.evidence_scope_start or '未知'} 至 {daily.evidence_scope_end or '未知'}；"
-            f"事件類型：{daily.evidence_event_type}；要求 cohort 身份：{daily.evidence_require_cohort_identity}",
-            f"事件 ID（最多顯示 20 筆）：{', '.join(daily.evidence_event_ids[:20]) or '無'}",
-        ]
-        if daily.decision_snapshot_id:
-            lines.extend((
-                "首頁／每日決策共用快照身份",
-                f"保存快照 ID：{daily.decision_snapshot_id}",
-                f"保存快照雜湊：{daily.decision_snapshot_hash or '未知'}",
-                f"保存時間：{daily.decision_snapshot_created_at or '未知'}",
-            ))
-        if daily.learning is not None:
-            learning = daily.learning
-            lines.extend(
-                (
-                    "學習來源診斷",
-                    f"狀態：{learning.decision}；說明：{learning.decision_reason or '未提供'}",
-                    f"候選版本：{learning.candidate_id or '無'}；候選狀態：{learning.candidate_status}；"
-                    f"啟用指標：{learning.active_pointer_status}；啟用版本：{learning.active_candidate_id or '無'}",
-                    f"自然成熟樣本：回執 {learning.natural_matured_sample_count}；"
-                    f"候選 {learning.candidate_natural_matured_sample_count}；"
-                    f"啟用版本 {learning.active_natural_matured_sample_count}；"
-                    f"最近檢查：{learning.checked_at or '未知'}",
-                )
-            )
-        if daily.learning_projection is not None:
-            projection = daily.learning_projection
-            lines.extend(
-                (
-                    f"學習預估：成本口徑={projection.cost_lane}；狀態={projection.status}；"
-                    f"資料記錄={projection.data_recorded_status}；候選版本={projection.candidate_id or '無'}",
-                    f"下一項缺口：{projection.next_gap}；最近評估：{projection.latest_evaluation_label}",
-                )
-            )
-            lane = projection.verified_lane
-            if lane is not None:
-                horizon_details = [
-                    f"• {item.horizon_days} 日：成熟 {item.matured_sample_count} 筆／"
-                    f"{item.matured_decision_date_count} 個決策日；"
-                    f"有效預測 {item.valid_prediction_row_count} 筆；"
-                    f"待成熟 {item.pending_prediction_row_count} 筆／"
-                    f"{item.pending_prediction_decision_date_count} 個決策日；"
-                    f"狀態={item.status}；原因={item.reason or '未提供'}"
-                    for item in projection.horizons
-                ] or ["未提供各 horizon 詳細數字。"]
-                reliability_details = [
-                    f"• {item.target}｜預測 {item.lower_probability_bp}–"
-                    f"{item.upper_probability_bp} bp；實際成熟上漲率="
-                    f"{item.matured_actual_up_ratio_bp} bp；樣本={item.sample_count}；"
-                    f"決策日={item.decision_date_count}；狀態={item.status}"
-                    for item in lane.reliability_bins
-                ] or ["未提供已核驗 reliability bins；可靠度未知。"]
-                lines.extend(
-                    (
-                        "已核驗 lane 細節（僅自然成熟驗證資料）",
-                        f"範圍：{lane.label}｜scope={projection.horizon_scope_label or '未知'}｜"
-                        f"樣本={lane.matured_sample_count}｜決策日={lane.matured_decision_date_count}｜"
-                        f"Brier={lane.brier_bp if lane.brier_bp is not None else '未知'} bp｜"
-                        f"校準差距={lane.calibration_gap_bp if lane.calibration_gap_bp is not None else '未知'} bp｜"
-                        f"期間={lane.period_start or '未知'} 至 {lane.period_end or '未知'}",
-                        "各 horizon：",
-                        *horizon_details,
-                        "Reliability bins：",
-                        *reliability_details,
-                        "80% 機率可靠度僅能依已核驗、自然成熟的實際結果判讀；"
-                        "不可用歷史 replay 或尚未成熟預測替代。",
-                    )
-                )
-        if daily.research_fallback is not None:
-            packet = daily.research_fallback
-            lines.extend(
-                (
-                    "研究備援資料（唯讀）",
-                    f"狀態：{packet.status}；資料範圍：{packet.scope_key}；"
-                    f"決策日：{packet.decision_date or '未知'}；成本口徑：{packet.cost_lane}",
-                    f"來源 ID：{packet.source_id or '未知'}；snapshot ID：{packet.source_snapshot_id or '未知'}；"
-                    f"來源負責方：{packet.source_owner}；負責方已確認：{packet.source_owner_known}",
-                    f"缺資料原因：{packet.missing_reason or '無'}；研究問題：{packet.research_question or '未提供'}",
-                    f"建議下一步：{packet.next_step or '未提供'}",
-                    f"下次檢視：{packet.revisit_date or '未設定'}；狀態：{packet.revisit_status}；"
-                    f"依據：{packet.revisit_basis or '無'}；原因：{packet.revisit_reason or '未提供'}",
-                    f"自然證據狀態：{packet.natural_evidence_status}；"
-                    f"允許歷史研究：{packet.historical_research_allowed}",
-                    "限制：" + ("；".join(packet.limitations) or "無"),
-                    "禁止動作：" + ("；".join(packet.prohibited_actions) or "無"),
-                )
-            )
-        lines.extend(
-            (
-                "來源追蹤：" + ("\n".join(daily.source_trace) or "無"),
-                "診斷訊息：" + ("；".join(daily.diagnostics) or "無"),
-            )
-        )
-        return "\n".join(lines)
+        return _format_daily_advanced_trace(daily)
 
     def _toggle_daily_detail(self, expanded: bool) -> None:
         self.daily_trace_label.setVisible(bool(expanded))
@@ -3378,58 +2590,15 @@ class UnifiedDecisionWorkbenchView(QWidget):
         layout.setContentsMargins(12, 6, 12, 6)
         layout.setSpacing(4)
 
-        header = QWidget()
-        header_layout = QBoxLayout(QBoxLayout.LeftToRight, header)
-        header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setSpacing(8)
-        self.today_action_header_layout = header_layout
-        title_hint_row = QHBoxLayout()
-        title_hint_row.setContentsMargins(0, 0, 0, 0)
-        title_hint_row.setSpacing(8)
-        self.today_action_title = QLabel("下一步")
-        title_font = QFont()
-        title_font.setPointSize(11)
-        title_font.setBold(True)
-        self.today_action_title.setFont(title_font)
-        self.today_action_title.setStyleSheet(
-            f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 5px; "
-            "padding: 2px 8px; font-size: 9pt; font-weight: 600;"
+        controls = build_today_action_header(
+            self._open_primary_today_action, self.refresh_dashboard,
         )
-        self.today_action_hint_label = QLabel("")
-        self.today_action_hint_label.setWordWrap(True)
-        self.today_action_hint_label.setMinimumWidth(0)
-        self.today_action_hint_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 9.5pt; border: none;"
-        )
-        title_hint_row.addWidget(self.today_action_title, 0, Qt.AlignVCenter)
-        title_hint_row.addWidget(self.today_action_hint_label, 1, Qt.AlignVCenter)
-        header_layout.addLayout(title_hint_row, 1)
-
-        action_btns_row = QHBoxLayout()
-        action_btns_row.setContentsMargins(0, 0, 0, 0)
-        action_btns_row.setSpacing(6)
-        self.primary_action_button = QPushButton("開始今天的檢查")
-        self.primary_action_button.setObjectName("todayPrimaryAction")
-        self.primary_action_button.setProperty("variant", "secondary")
-        self.primary_action_button.setMinimumHeight(28)
-        self.primary_action_button.setToolTip(
-            "只會帶你前往既有工作區；不會更新資料、執行策略、寫入持倉或交易。"
-        )
-        self.primary_action_button.clicked.connect(self._open_primary_today_action)
-        action_btns_row.addWidget(self.primary_action_button)
-
-        self.refresh_button = QPushButton("重新整理狀態")
-        self.refresh_button.setProperty("variant", "secondary")
-        self.refresh_button.setMinimumHeight(28)
-        self.refresh_button.setAccessibleName("重新整理工作台狀態")
-        self.refresh_button.setAccessibleDescription(
-            "重新讀取唯讀 Workbench 狀態；失敗時保留最後可信資料並標示 stale。"
-        )
-        self.refresh_button.setToolTip("重新讀取既有的唯讀工作台狀態。")
-        self.refresh_button.clicked.connect(self.refresh_dashboard)
-        action_btns_row.addWidget(self.refresh_button)
-        header_layout.addLayout(action_btns_row, 0)
+        self.today_action_header_layout = controls.today_action_header_layout
+        self.today_action_title = controls.today_action_title
+        self.today_action_hint_label = controls.today_action_hint_label
+        self.primary_action_button = controls.primary_action_button
+        self.refresh_button = controls.refresh_button
+        header = controls.header
         layout.addWidget(header)
 
         cards_layout = QGridLayout()
@@ -3557,202 +2726,15 @@ class UnifiedDecisionWorkbenchView(QWidget):
         self._today_action_targets[key] = target
 
     def _render_today_action_center(self, dashboard: WorkbenchDashboardDTO | None) -> None:
-        if dashboard is None:
-            self.today_action_hint_label.setText(
-                "正在等待工作台狀態；重新整理只會讀取既有資料，不會執行任何寫入。"
-            )
-            self.primary_action_button.setText("重新整理目前狀態")
-            self.primary_action_button.setEnabled(self._today_action_available("refresh"))
-            self.primary_action_button.show()
-            self.refresh_button.hide()
-            self._primary_action_target = "refresh"
-            for key, status, body, button_text, target in (
-                (
-                    "data", "等待狀態", "尚未取得資料狀態；檢查資料日期與品質。",
-                    "查看數據更新", "update",
-                ),
-                (
-                    "market", "等待狀態", "尚未取得市場判讀與今日待判讀數。",
-                    "開啟市場總覽", "daily_decision",
-                ),
-                (
-                    "advice", "等待狀態", "尚未取得 Advice；不把缺資料解讀為沒有風險。",
-                    "前往綜合選股", "recommendation",
-                ),
-                (
-                    "portfolio", "等待狀態", "尚未取得持倉覆盤項目；不假定沒有持倉風險。",
-                    "開啟持倉管理", "portfolio_review",
-                ),
-            ):
-                self._set_today_action_card(
-                    key,
-                    status=status,
-                    body=body,
-                    tone="neutral",
-                    button_text=button_text,
-                    target=target,
-                )
-            return
+        def set_primary_target(target: str) -> None:
+            self._primary_action_target = target
 
-        source_status = str(dashboard.market_context.get("source_status", "missing")).strip().lower()
-        source_unavailable = source_status in {"", "missing", "blocked", "outage", "error"}
-        if source_unavailable:
-            self._set_today_action_card(
-                "data",
-                status="資料待確認",
-                body="市場資料狀態尚未就緒；先確認更新與資料品質，再進行研究。",
-                tone="warning",
-                button_text="查看數據更新",
-                target="update",
-            )
-        else:
-            self._set_today_action_card(
-                "data",
-                status="資料可檢視",
-                body=f"市場資料來源目前標示為 {display_workbench_value(source_status)}；仍請留意警告與日期。",
-                tone="ready",
-                button_text="查看數據更新",
-                target="update",
-            )
-
-        review_count = len(dashboard.review_items)
-        if review_count:
-            self._set_today_action_card(
-                "market",
-                status=f"待判讀 {review_count} 項",
-                body="先看市場總覽與既有風險訊號，再決定是否繼續研究候選。",
-                tone="warning",
-                button_text="開啟市場總覽",
-                target="daily_decision",
-            )
-        else:
-            self._set_today_action_card(
-                "market",
-                status="目前無待判讀",
-                body="目前沒有明確人工項目；仍請查看背景機器提示、來源狀態與每日檢查清單。",
-                tone="info",
-                button_text="開啟市場總覽",
-                target="daily_decision",
-            )
-
-        advice = dashboard.advice_dashboard
-        advice_rows = tuple(getattr(advice, "recommendations", ())) if advice is not None else ()
-        portfolio_rows = tuple(getattr(advice, "portfolio_rows", ())) if advice is not None else ()
-        daily = dashboard.daily_evidence
-        daily_candidate_count = daily.candidate_count if daily is not None else 0
-        if advice is None:
-            if daily_candidate_count:
-                candidate_target = (
-                    "stock_research"
-                    if self.navigate_to_stock_research_callback is not None
-                    else "watchlist"
-                )
-                self._set_today_action_card(
-                    "advice",
-                    status=f"已有 {daily_candidate_count} 檔研究候選",
-                    body=(
-                        "既有 scheduled snapshot 已提供研究候選，但尚未注入 AdviceDashboardDTO；"
-                        "候選不是 current model、不是交易指令，請開啟個股研究報告。"
-                    ),
-                    tone=(
-                        "machine_degraded"
-                        if daily.candidate_status == "candidate_degraded"
-                        else "machine_candidate"
-                    ),
-                    button_text=(
-                        "開啟候選研究"
-                        if candidate_target == "stock_research"
-                        else "查看既有觀察清單"
-                    ),
-                    target=candidate_target,
-                )
-            else:
-                self._set_today_action_card(
-                    "advice",
-                    status="尚未載入 Advice",
-                    body="尚未有 Advice DTO；可到綜合選股建立並保存研究結果，不能以空白當成結論。",
-                    tone="warning",
-                    button_text="前往綜合選股",
-                    target="recommendation",
-                )
-        elif not advice_rows and not portfolio_rows:
-            self._set_today_action_card(
-                "advice",
-                status="目前無合格建議",
-                body="這是正常的安全結果；請閱讀品質、限制與 Why Not，而非手動補值。",
-                tone="info",
-                button_text="檢視綜合選股",
-                target="recommendation",
-            )
-        else:
-            self._set_today_action_card(
-                "advice",
-                status=f"已載入 {len(advice_rows)} 筆結果",
-                body="只讀呈現既有 Advice 與研究候選；請在原工作區檢閱完整理由與限制。",
-                tone="ready",
-                button_text="檢視綜合選股",
-                target="recommendation",
-            )
-
-        action_count = _human_action_count(dashboard)
-        machine_action_count = _machine_action_count(dashboard)
-        if action_count:
-            self._set_today_action_card(
-                "portfolio",
-                status=f"待覆盤 {action_count} 項",
-                body=(
-                    "已有持倉或風險相關的人工事項時，優先前往持倉管理檢查。"
-                    f"另有機器證據狀態 {machine_action_count} 項，不需人工簽核。"
-                ),
-                tone="warning",
-                button_text="開啟持倉管理",
-                target="portfolio_review",
-            )
-        else:
-            self._set_today_action_card(
-                "portfolio",
-                status=(
-                    f"目前無人工待覆盤；機器狀態 {machine_action_count} 項"
-                    if machine_action_count
-                    else "目前無待覆盤項目"
-                ),
-                body=(
-                    "目前沒有明確 human_review 項目；機器來源缺件或自然等待不會被標成人工。"
-                    if machine_action_count
-                    else "沒有 Action Item 不代表持倉風險為零；可在持倉管理進行人工確認。"
-                ),
-                tone="warning" if machine_action_count else "info",
-                button_text="開啟持倉管理",
-                target="portfolio_review",
-            )
-
-        if self._dashboard_stale:
-            primary_label, primary_target = "重新整理目前狀態", "refresh"
-        elif source_unavailable:
-            primary_label, primary_target = "先確認資料狀態", "update"
-        elif action_count:
-            primary_label, primary_target = "先檢查持倉事項", "portfolio_review"
-        elif advice is None and daily_candidate_count:
-            primary_target = (
-                "stock_research"
-                if self.navigate_to_stock_research_callback is not None
-                else "watchlist"
-            )
-            primary_label = "開啟今天的候選研究"
-        elif review_count:
-            primary_label, primary_target = f"查看 {review_count} 項今日待判讀", "daily_decision"
-        elif advice is None:
-            primary_label, primary_target = "建立今天的研究候選", "recommendation"
-        else:
-            primary_label, primary_target = "前往市場總覽", "daily_decision"
-        self.today_action_hint_label.setText(
-            f"建議下一步：{primary_label}。此入口只導覽，不會自動更新資料、執行策略或交易。"
+        render_today_actions(
+            dashboard, self._dashboard_stale,
+            self.navigate_to_stock_research_callback is not None,
+            self.today_action_hint_label, self.primary_action_button, self.refresh_button,
+            self._today_action_available, self._set_today_action_card, set_primary_target,
         )
-        self.primary_action_button.setText(primary_label)
-        self.primary_action_button.setEnabled(self._today_action_available(primary_target))
-        self.primary_action_button.show()
-        self.refresh_button.show()
-        self._primary_action_target = primary_target
 
     def _today_action_available(self, target: str) -> bool:
         if target == "market_explore":
@@ -4277,67 +3259,9 @@ class UnifiedDecisionWorkbenchView(QWidget):
                 widget.setParent(None)
                 widget.deleteLater()
 
-    @staticmethod
-    def _parse_daily_candidate_meta(stock_summary: str) -> dict[str, dict[str, str]]:
-        """從 daily_evidence.stock_summary 安全解析個股產業、排名分數與主要訊號。"""
+    _parse_daily_candidate_meta = staticmethod(_parse_daily_candidate_meta)
 
-        result: dict[str, dict[str, str]] = {}
-        text = str(stock_summary or "").strip()
-        if not text:
-            return result
-        for chunk in text.split("；"):
-            clean = chunk.strip()
-            if clean.startswith("個股研究候選："):
-                clean = clean[len("個股研究候選："):].strip()
-            parts = [p.strip() for p in clean.split("｜") if p.strip()]
-            if not parts:
-                continue
-            head_tokens = parts[0].split(None, 1)
-            if not head_tokens:
-                continue
-            code = head_tokens[0].strip()
-            name = head_tokens[1].strip() if len(head_tokens) > 1 else ""
-            meta: dict[str, str] = {"name": name, "industry": "", "reason": "", "score": ""}
-            for part in parts[1:]:
-                if part.startswith("產業 "):
-                    val = part[3:].strip()
-                    if val and val != "未知":
-                        meta["industry"] = val
-                elif part.startswith("理由 "):
-                    meta["reason"] = part[3:].strip()
-                elif part.startswith("排名分數 "):
-                    meta["score"] = part[5:].strip()
-            if code:
-                result[code] = meta
-        return result
-
-    @staticmethod
-    def _extract_comparable_industries(
-        dashboard: WorkbenchDashboardDTO | None,
-    ) -> tuple[list[Mapping[str, Any]], int | None, int | None, str]:
-        """僅從已綁定 snapshot 的 market_context 擷取可比產業 20 日超額列。"""
-
-        if dashboard is None or getattr(dashboard, "snapshot_date", None) is None:
-            return ([], None, None, "")
-        mc = dashboard.market_context if isinstance(dashboard.market_context, Mapping) else {}
-        rot = mc.get("sector_rotation") if isinstance(mc.get("sector_rotation"), Mapping) else {}
-        ist = rot.get("industry_strength") if isinstance(rot.get("industry_strength"), Mapping) else {}
-        raw_rows = ist.get("rows")
-        if not isinstance(raw_rows, (list, tuple)):
-            return ([], None, None, "")
-        rows = [
-            r for r in raw_rows
-            if isinstance(r, Mapping) and type(r.get("excess_20d_bp")) is int and str(r.get("industry_name") or "").strip()
-        ]
-        rows.sort(key=lambda r: int(r["excess_20d_bp"]), reverse=True)
-        mkt_5d = raw_rows[0].get("market_return_5d_bp") if raw_rows and isinstance(raw_rows[0], Mapping) else None
-        mkt_20d = raw_rows[0].get("market_return_20d_bp") if raw_rows and isinstance(raw_rows[0], Mapping) else None
-        if type(mkt_5d) is not int:
-            mkt_5d = None
-        if type(mkt_20d) is not int:
-            mkt_20d = None
-        as_of = str(ist.get("as_of_date") or rot.get("as_of_date") or "")
-        return (rows, mkt_5d, mkt_20d, as_of)
+    _extract_comparable_industries = staticmethod(_extract_comparable_industries)
 
     def _render_home_theme_highlight_card(
         self,

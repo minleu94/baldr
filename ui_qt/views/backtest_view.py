@@ -79,10 +79,48 @@ from app_module.portfolio_source_adapter import build_backtest_trade_source
 # 引入重構提取的常數與 Helper 函數
 from ui_qt.views.backtest.helpers import (
     RESEARCH_LAB_MODES,
+    default_strategy_config,
     build_recommendation_portfolio_equity_series,
     build_recommendation_portfolio_drawdown,
 )
 from ui_qt.views.backtest import research_run_metadata
+from ui_qt.views.backtest.saved_charts import update_saved_charts
+from ui_qt.views.backtest.portfolio_registry_read import read_exact_portfolio_result
+from ui_qt.views.backtest.portfolio_history_query import fetch_portfolio_history_page
+from ui_qt.views.backtest.walkforward_presenter import (
+    build_walkforward_frame, format_train_test_summary, format_walkforward_summary,
+)
+from ui_qt.views.backtest.config_pane import build_config_pane
+from ui_qt.views.backtest.workspace_header import build_workspace_header
+from ui_qt.views.backtest.legacy_comparison import build_legacy_comparison_frame
+from ui_qt.views.backtest.saved_result_summary import (
+    format_saved_result_summary, project_legacy_history_page,
+)
+from ui_qt.views.backtest.execution_summary import build_execution_summary
+from ui_qt.views.backtest.selection_sources import populate_preset_options, selected_stock_codes
+from ui_qt.views.backtest.history_deletion import delete_history_runs, describe_history_deletion
+from ui_qt.views.backtest.watchlist_options import populate_watchlist_options
+from ui_qt.views.backtest.watchlist_dialog import build_watchlist_manager, collect_watchlist_input
+from ui_qt.views.backtest.promotion_dialog import collect_promotion_details
+from ui_qt.views.backtest.save_dialog import build_save_dialog
+from ui_qt.views.backtest.advice_contract_dialog import collect_strategy_advice_contract
+from ui_qt.views.backtest.report_charts import plot_report_charts
+from ui_qt.views.backtest.export_payloads import (
+    build_batch_export_payload,
+    build_recommendation_replay_export_payload,
+    build_single_backtest_export_payload,
+)
+from ui_qt.views.backtest.optimization_form import (
+    collect_optimization_parameters, update_optimization_params_form,
+)
+from ui_qt.views.backtest.execution_options import read_position_options, read_trade_options
+from ui_qt.views.backtest.strategy_param_widgets import (
+    make_strategy_param_widget, update_optimization_threshold_visibility,
+    update_strategy_threshold_visibility,
+)
+from ui_qt.views.backtest.batch_stats import format_batch_stats
+from ui_qt.views.backtest.trade_import import build_trade_record_source, prefill_backtest_trade_dialog
+from ui_qt.views.backtest.trade_projection import project_trade_row
 from ui_qt.views.backtest.parameter_descriptions import PARAMETER_DESCRIPTIONS, PARAMETER_DISPLAY_NAMES
 from ui_qt.views.backtest.result_panel import BacktestResultPanel
 from ui_qt.views.backtest.config_panel import BacktestConfigPanel
@@ -336,6 +374,7 @@ class BacktestView(QWidget):
         self._recommendation_portfolio_result_generation: Optional[int] = None
         self._recommendation_portfolio_result_source: str | None = None
         self._registry_portfolio_open_request_id = 0
+        self._registry_portfolio_workers: set[TaskWorker] = set()
         self.current_recommendation_registry_run_id: str | None = None
 
         # 初始化說明資料結構（集中管理）
@@ -784,130 +823,35 @@ class BacktestView(QWidget):
         main_layout.setSpacing(15)
         main_layout.setContentsMargins(15, 15, 15, 15)
 
-        # 標題列（標題 + InfoButton）
-        title_layout = QHBoxLayout()
-        title = QLabel("策略回測")
-        self.workspace_title = title
-        title.setProperty("role", "page-title")
-        title_font = QFont()
-        title_font.setPointSize(19)
-        title_font.setBold(True)
-        title.setFont(title_font)
-        title.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px;")
-        title_layout.addWidget(title)
-        title_layout.addStretch()
-        self.config_panel_expand_btn = QPushButton("展開左側設定")
-        self.config_panel_expand_btn.setToolTip("展開策略回測左側設定面板。")
-        self.config_panel_expand_btn.clicked.connect(self._toggle_config_panel_collapsed)
-        self.config_panel_expand_btn.hide()
-        title_layout.addWidget(self.config_panel_expand_btn)
-        info_btn = InfoButton("backtest", self)
-        title_layout.addWidget(info_btn)
-        main_layout.addLayout(title_layout)
-
-        self.product_run_actions = QWidget(self)
-        self.product_run_actions_layout = QHBoxLayout(self.product_run_actions)
-        self.product_run_actions_layout.setContentsMargins(0, 0, 0, 0)
-        self.product_run_actions_layout.setSpacing(6)
-        title_layout.insertWidget(1, self.product_run_actions)
-        self.product_run_actions.hide()
-
-        self.product_run_status = QLabel("最近一次執行：尚未執行｜設定將用於下一次回測", self)
-        self.product_run_status.setWordWrap(True)
-        self.product_run_status.setTextFormat(Qt.TextFormat.PlainText)
-        self.product_run_status.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; background-color: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 5px; padding: 4px 8px; font-size: 11px;"
+        header = build_workspace_header(
+            self, main_layout, self._toggle_config_panel_collapsed
         )
-        # 狀態列只佔文字高度；否則會被 layout 拉成大片空白。
-        self.product_run_status.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        self.product_run_status.hide()
-        self.product_progress = QWidget(self)
-        self.product_progress.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        self.product_progress_layout = QVBoxLayout(self.product_progress)
-        self.product_progress_layout.setContentsMargins(0, 0, 0, 0)
-        self.product_progress_layout.setSpacing(3)
-        self.product_progress.hide()
-        main_layout.addWidget(self.product_run_status)
-        main_layout.addWidget(self.product_progress)
-
-        self.advice_contract_navigation_context_label = QLabel(self)
-        self.advice_contract_navigation_context_label.setObjectName(
-            "adviceContractNavigationContext"
-        )
-        self.advice_contract_navigation_context_label.setTextFormat(
-            Qt.TextFormat.PlainText
-        )
-        self.advice_contract_navigation_context_label.setWordWrap(True)
-        self.advice_contract_navigation_context_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        self.advice_contract_navigation_context_label.hide()
-        main_layout.addWidget(self.advice_contract_navigation_context_label)
-        self.saved_parameter_source_label = QLabel(self)
-        self.saved_parameter_source_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.saved_parameter_source_label.setWordWrap(True)
-        source_policy = self.saved_parameter_source_label.sizePolicy()
-        source_policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
-        self.saved_parameter_source_label.setSizePolicy(source_policy)
-        self.saved_parameter_source_label.hide()
-        main_layout.addWidget(self.saved_parameter_source_label)
+        self.advice_contract_navigation_context_label = header.advice_contract_navigation_context_label
+        self.config_panel_expand_btn = header.config_panel_expand_btn
+        self.product_progress = header.product_progress
+        self.product_progress_layout = header.product_progress_layout
+        self.product_run_actions = header.product_run_actions
+        self.product_run_actions_layout = header.product_run_actions_layout
+        self.product_run_status = header.product_run_status
+        self.saved_parameter_source_label = header.saved_parameter_source_label
+        self.workspace_title = header.workspace_title
 
         # 使用 Splitter 分割配置和結果
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
 
-        # 左側：配置面板（使用 ScrollArea 支援滾動）
-        config_scroll = QScrollArea()
-        config_scroll.setWidgetResizable(True)
-        config_scroll.setMinimumWidth(0)
-        # 設定面板有最低可讀寬度；在 390px 等窄視窗中保留水平捲動，
-        # 避免右側控制欄遭裁切且使用者無從到達。
-        config_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        config_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-
-        config_container = QWidget()
-        config_container_layout = QVBoxLayout(config_container)
-        config_container_layout.setContentsMargins(0, 0, 0, 0)
-        config_container_layout.setSpacing(8)
-        self.config_panel_header = QWidget(config_container)
-        self.config_panel_header.setObjectName("backtestConfigPanelHeader")
-        config_header_layout = QHBoxLayout(self.config_panel_header)
-        config_header_layout.setContentsMargins(8, 0, 8, 0)
-        config_header_layout.setSpacing(8)
-        self.config_panel_heading = QLabel("回測設定", self.config_panel_header)
-        self.config_panel_heading.setObjectName("backtestConfigPanelHeading")
-        self.config_panel_heading.setStyleSheet(f"font-size: 12pt; font-weight: 700; color: {MIDNIGHT_ANALYST.accent}")
-        config_header_layout.addWidget(self.config_panel_heading)
-        config_header_layout.addStretch(1)
-        self.config_panel_collapse_btn = QPushButton("收合左側設定")
-        self.config_panel_collapse_btn.setProperty("variant", "ghost")
-        self.config_panel_collapse_btn.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred
+        config_pane = build_config_pane(
+            self, lambda: self._set_config_panel_collapsed(True)
         )
-        self.config_panel_collapse_btn.setToolTip("收合此設定面板，讓右側結果與 Registry 比較取得更多空間。")
-        self.config_panel_collapse_btn.clicked.connect(lambda _checked=False: self._set_config_panel_collapsed(True))
-        config_header_layout.addWidget(self.config_panel_collapse_btn)
-        config_container_layout.addWidget(self.config_panel_header)
-        self.config_panel = BacktestConfigPanel(self)
-        config_container_layout.addWidget(self.config_panel)
-        config_scroll.setWidget(config_container)
-        self.config_scroll = config_scroll
-        self.config_pane = QWidget()
-        self.config_pane.setObjectName("backtestConfigPane")
-        self.config_pane.setMinimumWidth(0)
-        config_pane_layout = QVBoxLayout(self.config_pane)
-        config_pane_layout.setContentsMargins(0, 0, 0, 0)
-        config_pane_layout.setSpacing(6)
-        config_pane_layout.addWidget(config_scroll, 1)
-        self.execution_dock = QWidget(self.config_pane)
-        self.execution_dock.setObjectName("backtestExecutionDock")
-        self.execution_dock.setMinimumWidth(0)
-        self.execution_dock.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Maximum)
-        self.execution_dock_layout = QVBoxLayout(self.execution_dock)
-        self.execution_dock_layout.setContentsMargins(0, 0, 0, 0)
-        self.execution_dock_layout.setSpacing(0)
-        config_pane_layout.addWidget(self.execution_dock, 0)
+        self.config_pane = config_pane.config_pane
+        self.config_panel = config_pane.config_panel
+        self.config_panel_collapse_btn = config_pane.config_panel_collapse_btn
+        self.config_panel_header = config_pane.config_panel_header
+        self.config_panel_heading = config_pane.config_panel_heading
+        self.config_scroll = config_pane.config_scroll
+        self.execution_dock = config_pane.execution_dock
+        self.execution_dock_layout = config_pane.execution_dock_layout
+
         splitter.addWidget(self.config_pane)
         self._sync_execution_dock(self.width() < self.RESPONSIVE_BREAKPOINT)
 
@@ -1261,7 +1205,7 @@ class BacktestView(QWidget):
     def _mark_research_execution_started(self) -> None:
         """標記新一輪研究執行已開始，用於阻擋舊結果保存。"""
         self._execution_generation += 1
-        self._registry_portfolio_open_request_id += 1
+        self._invalidate_registry_portfolio_read()
         self.current_report = None
         self.current_run_id = None
         self.current_recommendation_portfolio_result = None
@@ -1350,26 +1294,12 @@ class BacktestView(QWidget):
             QMessageBox.warning(self, "錯誤", "開始日期不能晚於結束日期")
             return
 
-        capital = self.capital_input.value()
-        fee_bps = self.fee_bps_input.value()
-        slippage_bps = self.slippage_bps_input.value()
-
-        # 執行價格
-        execution_price_text = self.execution_price_combo.currentText()
-        execution_price = "next_open" if "next_open" in execution_price_text else "close"
-
-        # 停損停利模式
-        stop_profit_mode = self.stop_profit_mode_combo.currentText()
-        if stop_profit_mode == "百分比模式":
-            stop_loss_pct = self.stop_loss_input.value() / 100.0 if self.stop_loss_input.value() > 0 else None
-            take_profit_pct = self.take_profit_input.value() / 100.0 if self.take_profit_input.value() > 0 else None
-            stop_loss_atr_mult = None
-            take_profit_atr_mult = None
-        else:  # ATR 倍數模式
-            stop_loss_pct = None
-            take_profit_pct = None
-            stop_loss_atr_mult = self.stop_loss_atr_input.value() if self.stop_loss_atr_input.value() > 0 else None
-            take_profit_atr_mult = self.take_profit_atr_input.value() if self.take_profit_atr_input.value() > 0 else None
+        trade_options = read_trade_options(
+            self.capital_input, self.fee_bps_input, self.slippage_bps_input,
+            self.execution_price_combo, self.stop_profit_mode_combo,
+            lambda: self.stop_loss_input, lambda: self.take_profit_input,
+            lambda: self.stop_loss_atr_input, lambda: self.take_profit_atr_input,
+        )
 
         # 獲取選中的策略 ID
         selected_strategy_id = self.strategy_combo.currentData()
@@ -1387,31 +1317,13 @@ class BacktestView(QWidget):
             QMessageBox.warning(self, "策略版本不可用", str(exc))
             return
 
-        # 獲取 sizing 和市場限制設定
-        sizing_mode_map = {
-            "全倉": "all_in",
-            "固定金額": "fixed_amount",
-            "風險百分比": "risk_based"
-        }
-        sizing_mode = sizing_mode_map.get(self.sizing_mode_combo.currentText(), "all_in")
-        fixed_amount = self.fixed_amount_input.value() if sizing_mode == "fixed_amount" else None
-        risk_pct = self.risk_pct_input.value() / 100.0 if sizing_mode == "risk_based" else None
-
-        enable_limit = self.enable_limit_checkbox.isChecked()
-        enable_volume = self.enable_volume_checkbox.isChecked()
-        max_participation = self.max_participation_input.value() / 100.0
-
-        # 部位管理參數
-        max_positions = self.max_positions_input.value() if self.max_positions_input.value() > 0 else None
-        position_sizing_map = {
-            "等權重": "equal_weight",
-            "分數加權": "score_weight",
-            "波動調整": "volatility_adjusted"
-        }
-        position_sizing = position_sizing_map.get(self.position_sizing_combo.currentText(), "equal_weight")
-        allow_pyramid = self.allow_pyramid_checkbox.isChecked()
-        allow_reentry = self.allow_reentry_checkbox.isChecked()
-        reentry_cooldown_days = self.reentry_cooldown_input.value() if allow_reentry else 0
+        position_options = read_position_options(
+            self.sizing_mode_combo, lambda: self.fixed_amount_input, lambda: self.risk_pct_input,
+            self.enable_limit_checkbox, self.enable_volume_checkbox,
+            self.max_participation_input, self.max_positions_input,
+            self.position_sizing_combo, self.allow_pyramid_checkbox,
+            self.allow_reentry_checkbox, lambda: self.reentry_cooldown_input,
+        )
 
         # 禁用按鈕
         self.execute_btn.setEnabled(False)
@@ -1443,25 +1355,8 @@ class BacktestView(QWidget):
                 start_date=start_date,
                 end_date=end_date,
                 strategy_spec=strategy_spec,
-                capital=capital,
-                fee_bps=fee_bps,
-                slippage_bps=slippage_bps,
-                execution_price=execution_price,
-                stop_loss_pct=stop_loss_pct,
-                take_profit_pct=take_profit_pct,
-                stop_loss_atr_mult=stop_loss_atr_mult,
-                take_profit_atr_mult=take_profit_atr_mult,
-                sizing_mode=sizing_mode,
-                fixed_amount=fixed_amount,
-                risk_pct=risk_pct,
-                max_positions=max_positions,
-                position_sizing=position_sizing,
-                allow_pyramid=allow_pyramid,
-                allow_reentry=allow_reentry,
-                reentry_cooldown_days=reentry_cooldown_days,
-                enable_limit=enable_limit,
-                enable_volume=enable_volume,
-                max_participation=max_participation,
+                **trade_options,
+                **position_options,
                 research_mode=research_mode,
                 lot_size=self._selected_lot_size(),
             )
@@ -1475,25 +1370,8 @@ class BacktestView(QWidget):
                 strategy_id=str(selected_strategy_id),
                 strategy_spec=strategy_spec,
                 strategy_params=params,
-                capital=capital,
-                fee_bps=fee_bps,
-                slippage_bps=slippage_bps,
-                execution_price=execution_price,
-                stop_loss_pct=stop_loss_pct,
-                take_profit_pct=take_profit_pct,
-                stop_loss_atr_mult=stop_loss_atr_mult,
-                take_profit_atr_mult=take_profit_atr_mult,
-                sizing_mode=sizing_mode,
-                fixed_amount=fixed_amount,
-                risk_pct=risk_pct,
-                max_positions=max_positions,
-                position_sizing=position_sizing,
-                allow_pyramid=allow_pyramid,
-                allow_reentry=allow_reentry,
-                reentry_cooldown_days=reentry_cooldown_days,
-                enable_limit=enable_limit,
-                enable_volume=enable_volume,
-                max_participation=max_participation,
+                **trade_options,
+                **position_options,
                 lot_size=self._selected_lot_size(),
             )
             self.current_run_params = request.run_params()
@@ -1519,6 +1397,18 @@ class BacktestView(QWidget):
         label = getattr(panel, "result_interpretation_label", None)
         if label is not None:
             label.setText(text)
+
+    def _show_trade_details(self, source: dict[str, Any]) -> None:
+        """呈現同一份結果的交易明細；缺值與空表均不沿用舊表。"""
+        trade_list = source.get("trade_list")
+        if isinstance(trade_list, pd.DataFrame) and len(trade_list) > 0:
+            self.trades_model = PandasTableModel(
+                _trade_display_frame(trade_list), sort_key=research_sort_key
+            )
+            self.result_panel.set_trades_table_model(self.trades_model)
+            self.trades_table.resizeColumnsToContents()
+        else:
+            self.result_panel.set_trades_table_model(None)
 
     def _on_backtest_finished(self, report: BacktestReportDTO):
         """回測完成"""
@@ -1581,181 +1471,11 @@ class BacktestView(QWidget):
         # 顯示績效摘要
         summary = self._format_summary(report)
 
-        # 診斷指引與建議
-        guides = []
-
-        # 完成配對、實際成交與期末持股各讀原觀測；未知不能補成零。
-        execution = report.details.get('execution_summary')
-        fill_count = execution.get('trade_count') if isinstance(execution, dict) else None
-        if type(fill_count) is not int or fill_count < 0:
-            fill_count = None
-        terminal_position = report.details.get('terminal_position')
-        if type(terminal_position) is not int or terminal_position < 0:
-            terminal_position = None
-        if fill_count == 0:
-            exec_diags = report.details.get('execution_diagnostics') or []
-            lot_blocked = [
-                d for d in exec_diags
-                if isinstance(d, dict) and d.get("reason") in ("insufficient_cash_for_lot", "lot_size_limited", "zero_requested_shares")
-            ]
-            if lot_blocked:
-                self._set_execution_status(
-                    "回測完成｜實際成交 0 筆（買進訊號曾觸發，但本金不足以買進 1 交易單位；建議改用「零股（1 股）」或調高初始資金）"
-                )
-            else:
-                self._set_execution_status(
-                    "回測完成｜實際成交 0 筆（不是程式錯誤：這段期間策略沒有觸發買進訊號，原因見「實驗摘要」診斷）"
-                )
-        elif fill_count is None:
-            self._set_execution_status("回測完成｜原結果部分欄位未提供（含成交筆數）")
-        else:
-            self._set_execution_status("回測完成｜顯示原始結果")
-        trade_list_for_observation = report.details.get('trade_list')
-        detail_rows = len(trade_list_for_observation) if isinstance(trade_list_for_observation, pd.DataFrame) else None
-        observations = (
-            f"當次執行觀測｜實際成交筆數：{fill_count if fill_count is not None else '未提供'}；"
-            f"交易明細列數：{detail_rows if detail_rows is not None else '未提供'}；"
-            f"期末持股：{str(terminal_position) + ' 股' if terminal_position is not None else '未提供'}。\n"
-        )
-        summary = observations + "\n" + summary
-        if detail_rows is not None and detail_rows != report.total_trades:
-            summary = (
-                "⚠ 當次完成配對數與交易明細列數不一致；請核對同一份 run，暫勿依明細判讀。\n"
-                + summary
-            )
-        score_diagnostics = report.details.get('score_diagnostics')
-        try:
-            score_known = isinstance(score_diagnostics, dict) and Decimal(str(score_diagnostics.get('max_score'))).is_finite()
-            if score_known:
-                threshold_mode = score_diagnostics.get('threshold_mode')
-                if threshold_mode == 'fixed':
-                    score_known = Decimal(str(score_diagnostics.get('buy_score'))).is_finite()
-                elif threshold_mode == 'quantile':
-                    # 診斷使用的分位數與觀測數也必須由本次報告明示。
-                    fields = ('buy_quantile_bp', 'sell_quantile_bp', 'warmup_ready_days',
-                              'total_days', 'buy_hit_days', 'sell_hit_days', 'quantile_warmup_observations')
-                    score_known = all(type(score_diagnostics.get(key)) is int and score_diagnostics[key] >= 0 for key in fields)
-                    if score_known:
-                        score_known = all(score_diagnostics[key] <= 10000 for key in ('buy_quantile_bp', 'sell_quantile_bp'))
-                else:
-                    score_known = False
-        except (ValueError, ArithmeticError):
-            score_known = False
-        # 1. 尚無完成配對，不代表沒有買入；缺成交／分數觀測時不推論門檻原因。
-        exec_diags = report.details.get('execution_diagnostics') or []
-        lot_blocked = [
-            d for d in exec_diags
-            if isinstance(d, dict) and d.get("reason") in ("insufficient_cash_for_lot", "lot_size_limited", "zero_requested_shares")
-        ]
-        if report.total_trades == 0 and lot_blocked:
-            sample = lot_blocked[0]
-            lot_sz = sample.get("lot_size") or report.details.get("lot_size") or 1000
-            min_cost = sample.get("min_lot_cost")
-            avail = sample.get("available_budget")
-            cost_detail = (
-                f"最低 1 單位需約 ${Decimal(str(min_cost)):,.0f}，當時可用資金 ${Decimal(str(avail)):,.0f}。"
-                if min_cost is not None and avail is not None
-                else f"目前交易單位為 {lot_sz} 股，可用資金不足 1 單位。"
-            )
-            guides.append(
-                "\n=== 診斷建議：資金不足以買進 1 交易單位（非策略未觸發） ===\n"
-                f"本輪共有 {len(lot_blocked)} 次買進訊號因資金不足以買進 1 單位（{lot_sz} 股）而未成交。{cost_detail}\n"
-                "建議操作：\n"
-                "  1. 在左側「修改資金與風控設定」將「交易單位」改為「零股（1 股，支援高價股）」。\n"
-                "  2. 或使用初始資金快捷鈕調高本金（例如 300 萬／500 萬／1,000 萬）。"
-            )
-        elif report.total_trades == 0 and (fill_count != 0 or terminal_position != 0 or not score_known):
-            guides.append(
-                "\n=== 診斷：尚無已完成交易 ===\n"
-                "已完成進出場配對數為 0，不能據此判定沒有成交。\n"
-                "若仍有持股，期末權益包含未平倉估值，不是已實現損益。\n"
-                "請核對分數可用性與成交明細；配對樣本不足不能作為完整績效或升級依據。"
-            )
-        elif report.total_trades == 0:
-            score_diag = report.details.get('score_diagnostics', {})
-            max_score = Decimal(str(score_diag['max_score']))
-            buy_score = Decimal(str(score_diag['buy_score'])) if score_diag['threshold_mode'] == 'fixed' else None
-            threshold_mode = score_diag['threshold_mode']
-
-            no_trade_msg = (
-                "\n=== 診斷建議：尚無已完成交易 ===\n"
-                "已完成進出場配對數為 0；本輪明示未有實際成交。\n"
-            )
-
-            if threshold_mode == 'quantile':
-                buy_quantile_bp = score_diag.get('buy_quantile_bp', 8000)
-                sell_quantile_bp = score_diag.get('sell_quantile_bp', 4000)
-                warmup_ready_days = score_diag.get('warmup_ready_days', 0)
-                total_days = score_diag.get('total_days', 0)
-                buy_hit_days = score_diag.get('buy_hit_days', 0)
-                sell_hit_days = score_diag.get('sell_hit_days', 0)
-                warmup_obs = score_diag.get('quantile_warmup_observations', 60)
-
-                no_trade_msg += (
-                    f"具體原因：目前採用分位數門檻模式（買進分位數：{buy_quantile_bp/100:.1f}%, 賣出分位數：{sell_quantile_bp/100:.1f}%）。\n"
-                    f"暖機狀態：回測共 {total_days} 個交易日，其中 {warmup_ready_days} 個交易日已完成暖機（至少需滿 {warmup_obs} 個觀測日）。\n"
-                    f"命中次數：在已暖機交易日中，動態買進門檻命中 {buy_hit_days} 天，動態賣出門檻命中 {sell_hit_days} 天。\n"
-                )
-                no_trade_msg += (
-                    "建議操作（僅作研究假設，不代表績效改善；任何門檻調整都必須用未參與調整的 OOS / Walk-forward 再驗證）：\n"
-                    "  1. 降低「buy_quantile_bp」買入分位數基點，讓更多高分日能觸發進場（例如從 8000 降至 7000）。\n"
-                    "  2. 確保回測時間夠長（如超過 60 個交易日暖機期），否則暖機不足將不會產生任何交易。\n"
-                    "  3. 縮短「buy_confirm_days」連續確認天數。\n"
-                    "  4. 擴大回測日期範圍，以涵蓋更多市場週期與價格波動。"
-                )
-            else:
-                if max_score < buy_score:
-                    no_trade_msg += f"具體原因：本標的最高分未達買進門檻 (最高分 {max_score:.1f} < 買進門檻 {buy_score:.1f})，因此未觸發買入信號。\n"
-                else:
-                    no_trade_msg += f"具體原因：雖然最高分 ({max_score:.1f}) 有達到門檻 ({buy_score:.1f})，但因連續確認天數不足或處於交易冷卻期 (Cooldown)，或在回測結束前尚未形成完整進出場交易對。\n"
-                no_trade_msg += (
-                    "建議操作（僅作研究假設，不代表績效改善；任何門檻調整都必須用未參與調整的 OOS / Walk-forward 再驗證）：\n"
-                    "  1. 降低「buy_score」買入門檻，讓指標能順利觸發進場。\n"
-                    "  2. 縮短「buy_confirm_days」連續確認天數。\n"
-                    "  3. 擴大回測日期範圍，以涵蓋更多市場週期與價格波動。"
-                )
-            guides.append(no_trade_msg)
-
-        # 2. SOP FAIL / 交易量不足 (1-9次交易)
-        elif 0 < report.total_trades < 10:
-            insufficient_msg = (
-                f"\n=== 診斷建議：SOP 驗證不通過 (樣本數不足) ===\n"
-                f"原因：目前交易次數為 {report.total_trades} 次，低於 SOP 最低要求的 10 次交易樣本。\n"
-                f"提示：\n"
-                f"  - 您仍可透過右鍵點擊下方交易明細，將個別交易「記錄到持倉管理」中。\n"
-                f"  - 但因為交易樣本不足，此版本無法進行正式版晉升 (Promote 按鈕已禁用)。\n"
-                f"建議操作（僅作研究假設，不代表績效改善；任何門檻調整都必須用未參與調整的 OOS / Walk-forward 再驗證）：\n"
-                f"  1. 擴大回測時間範圍 (例如拉長至 2~3 年以上) 以增加交易次數。\n"
-                f"  2. 適度放寬進場門檻以獲得更多交易樣本。"
-            )
-            guides.append(insufficient_msg)
-
-        # 3. Walk-forward 未執行 (當前報告非 WF 且未提供 WF 結果)
-        if not report.details.get('walkforward_results'):
-            wf_not_run_msg = (
-                "\n=== 診斷建議：Walk-forward 驗證未執行 ===\n"
-                "提示：此策略版本目前尚未通過 Walk-forward 滾動驗證，可能存在過擬合風險。\n"
-                "建議操作：\n"
-                "  - 勾選左側「進階驗證：Walk-forward 驗證」並執行，以確認策略在測試集(Out-of-Sample)的真實表現與魯棒性。"
-            )
-            guides.append(wf_not_run_msg)
-
-        if guides:
-            summary += "\n" + "\n".join(guides)
+        summary = build_execution_summary(report, summary, self._set_execution_status)
 
         self.summary_text.setPlainText(summary)
 
-        # 顯示交易明細
-        if 'trade_list' in report.details and isinstance(report.details['trade_list'], pd.DataFrame):
-            trade_list = report.details['trade_list']
-            if len(trade_list) > 0:
-                self.trades_model = PandasTableModel(_trade_display_frame(trade_list), sort_key=research_sort_key)
-                self.result_panel.set_trades_table_model(self.trades_model)
-                self.trades_table.resizeColumnsToContents()
-            else:
-                self.result_panel.set_trades_table_model(None)
-        else:
-            self.result_panel.set_trades_table_model(None)
+        self._show_trade_details(report.details)
 
         # 直接從當前結果繪製圖表（不需要保存）
         self._plot_charts_from_report(report)
@@ -2170,60 +1890,11 @@ class BacktestView(QWidget):
                 self.portfolio_history_combo.addItem("-- 載入歷史推薦回測中… --", None)
 
         def fetch_page() -> tuple[int, bool, object, bool, str | None]:
-            try:
-                has_more_page: bool | None = None
-                if hasattr(repo, "list_runs_page"):
-                    list_fn = repo.list_runs_page
-                    supports_cursor = False
-                    try:
-                        params = inspect.signature(list_fn).parameters
-                        supports_cursor = "cursor" in params or any(
-                            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
-                        )
-                    except (TypeError, ValueError):
-                        supports_cursor = False
-
-                    if supports_cursor:
-                        raw_runs, total_count = list_fn(
-                            limit=page_size + 1,
-                            offset=offset if cursor is None else 0,
-                            cursor=cursor,
-                        )
-                        has_more_page = len(raw_runs) > page_size
-                        runs = raw_runs[:page_size]
-                    else:
-                        raw_runs, total_count = list_fn(limit=page_size + 1, offset=offset)
-                        has_more_page = len(raw_runs) > page_size
-                        runs = raw_runs[:page_size]
-                else:
-                    all_runs = repo.list_runs()
-                    total_count = len(all_runs)
-                    runs = all_runs[offset : offset + page_size]
-                    has_more_page = (offset + len(runs)) < total_count
-
-                formatted = [self._format_portfolio_history_entry(run) for run in runs]
-                next_cursor: tuple[str, str] | None = (
-                    (str(runs[-1].get("created_at") or ""), str(runs[-1].get("run_id") or ""))
-                    if runs
-                    else None
-                )
-                pinned_entry: tuple[str, str] | None = None
-                if not append and preserved_run_id and all(rid != preserved_run_id for _, rid in formatted):
-                    if hasattr(repo, "get_run_summary"):
-                        summary = repo.get_run_summary(preserved_run_id)
-                        if summary is not None:
-                            pinned_entry = self._format_portfolio_history_entry(summary)
-                    else:
-                        pinned_entry = preserved_fallback_entry
-                return (
-                    generation,
-                    True,
-                    (formatted, total_count, pinned_entry, next_cursor, has_more_page),
-                    append,
-                    preserved_run_id,
-                )
-            except Exception as exc:
-                return generation, False, exc, append, preserved_run_id
+            return fetch_portfolio_history_page(
+                repo, generation, append, preserved_run_id, preserved_fallback_entry,
+                cursor, offset, page_size,
+                lambda run: self._format_portfolio_history_entry(run),
+            )
 
         worker = TaskWorker(fetch_page)
         self._portfolio_history_worker = worker
@@ -2387,26 +2058,10 @@ class BacktestView(QWidget):
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         default_name = f"Port_{profile_id}_{timestamp}"
 
-        dialog = QDialog(self)
-        dialog.setWindowTitle("保存推薦回測結果")
-        dialog.setMinimumWidth(520)
-        dialog_layout = QVBoxLayout(dialog)
-
-        dialog_layout.addWidget(QLabel("執行名稱:"))
-        name_input = QLineEdit(default_name)
-        dialog_layout.addWidget(name_input)
-
-        dialog_layout.addWidget(QLabel("備註（可選）:"))
-        notes_input = QTextEditDialog()
-        notes_input.setMaximumHeight(100)
-        dialog_layout.addWidget(notes_input)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        from ui_qt.utils.date_format import localize_button_box
-        localize_button_box(buttons)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        dialog_layout.addWidget(buttons)
+        dialog, name_input, notes_input = build_save_dialog(
+            self, QDialog, QTextEditDialog, "保存推薦回測結果",
+            default_name, 520,
+        )
 
         if dialog.exec() == QDialog.DialogCode.Accepted:
             run_name = name_input.text().strip() or default_name
@@ -2520,6 +2175,7 @@ class BacktestView(QWidget):
             self.promote_portfolio_result_btn.setEnabled(False)
             return
 
+        self._invalidate_registry_portfolio_read()
         try:
             loaded_data = self.portfolio_run_repository.load_run(run_id)
             if not loaded_data:
@@ -2600,38 +2256,8 @@ class BacktestView(QWidget):
 
 
     def _get_default_strategy_config(self) -> Dict[str, Any]:
-        """獲取預設策略配置"""
-        return {
-            'technical': {
-                'momentum': {
-                    'enabled': True,
-                    'rsi': {'enabled': True, 'period': 14},
-                    'macd': {'enabled': True, 'fast': 12, 'slow': 26, 'signal': 9},
-                    'kd': {'enabled': False}
-                },
-                'volatility': {
-                    'enabled': False,
-                    'bollinger': {'enabled': False, 'window': 20, 'std': 2},
-                    'atr': {'enabled': True, 'period': 14}
-                },
-                'trend': {
-                    'enabled': True,
-                    'adx': {'enabled': True, 'period': 14},
-                    'ma': {'enabled': True, 'windows': [5, 10, 20, 60]}
-                }
-            },
-            'patterns': {
-                'selected': []
-            },
-            'signals': {
-                'technical_indicators': ['momentum', 'trend'],
-                'volume_conditions': ['increasing'],
-                'weights': {'pattern': 0.30, 'technical': 0.50, 'volume': 0.20}
-            },
-            'filters': {},
-            'regime': None,
-            'use_deviation_weighted': True
-        }
+        """每次建立獨立的預設策略設定。"""
+        return default_strategy_config()
 
     def _populate_strategy_combo(self):
         """填充策略下拉選單"""
@@ -2936,71 +2562,16 @@ class BacktestView(QWidget):
     def _make_strategy_param_widget(
         self, name: str, info: Any,
     ) -> tuple[QComboBox | QSpinBox | QDoubleSpinBox, str]:
-        choices = []
-        if isinstance(info, dict):
-            kind = info.get("type", "float")
-            value = info.get("default", 0)
-            description = info.get("description") or name
-            choices = info.get("choices", [])
-        else:
-            value = info
-            description = name.replace("_", " ").title()
-            if name == "threshold_mode":
-                kind, choices = "choice", ["fixed", "quantile"]
-            elif name == "quantile_method":
-                kind, choices = "choice", ["nearest_rank"]
-            else:
-                kind = "int" if isinstance(value, int) else "float"
-                if kind == "float":
-                    try:
-                        value = float(value)
-                    except (ValueError, TypeError):
-                        value = 0
-        description = getattr(self, "parameter_display_names", {}).get(name, description)
-        if kind == "choice":
-            combo = QComboBox()
-            self._add_choice_items(combo, name, choices)
-            self._set_combo_raw_value(combo, value)
-            return combo, description
-        if kind == "int":
-            integer = QSpinBox()
-            if name in {"buy_quantile_bp", "sell_quantile_bp"}:
-                integer.setRange(0, 10000)
-            elif name == "quantile_warmup_observations":
-                integer.setRange(60, 60)
-            else:
-                integer.setRange(0, 1000)
-            integer.setValue(int(value))
-            return integer, description
-        decimal = QDoubleSpinBox()
-        decimal.setRange(0, 1000)
-        decimal.setDecimals(2)
-        decimal.setValue(float(value))
-        return decimal, description
+        return make_strategy_param_widget(
+            name, info, getattr(self, "parameter_display_names", {}),
+            self._add_choice_items, self._set_combo_raw_value,
+        )
 
     def _on_threshold_mode_changed(self):
-        """當門檻模式改變時，動態隱藏/顯示對應參數"""
-        threshold_mode_widget = self.param_widgets.get('threshold_mode')
-        if not threshold_mode_widget or not isinstance(threshold_mode_widget, QComboBox):
-            return
-
-        mode = self._combo_raw_value(threshold_mode_widget)
-        is_fixed = (mode == 'fixed')
-
-        # 固定分數參數
-        fixed_params = ['buy_score', 'sell_score']
-        # 分位數參數
-        quantile_params_list = ['buy_quantile_bp', 'sell_quantile_bp', 'quantile_warmup_observations', 'quantile_method']
-
-        for param_name in fixed_params:
-            if param_name in self.param_widgets:
-                self.param_widgets[param_name].setVisible(is_fixed)
-                self.param_labels[param_name].setVisible(is_fixed)
-
-        for param_name in quantile_params_list:
-            if param_name in self.param_widgets:
-                self.param_widgets[param_name].setVisible(not is_fixed)
-                self.param_labels[param_name].setVisible(not is_fixed)
+        """依門檻模式顯示對應策略參數。"""
+        update_strategy_threshold_visibility(
+            self.param_widgets, self.param_labels, self._combo_raw_value
+        )
 
     def _get_strategy_params(self) -> Dict:
         """獲取策略參數"""
@@ -3024,33 +2595,11 @@ class BacktestView(QWidget):
     # ========== 策略預設相關方法 ==========
 
     def _populate_preset_combo(self):
-        """填充預設下拉選單"""
+        """填充預設下拉選單。"""
         if not self.preset_service:
             logger.info("[BacktestView] PresetService 未初始化，無法載入預設")
             return
-
-        self.preset_combo.clear()
-        self.preset_combo.addItem("-- 選擇預設 --", None)
-
-        try:
-            presets = self.preset_service.list_presets()
-            logger.info("[BacktestView] 找到 {len(presets)} 個預設")
-
-            if not presets:
-                # 如果沒有預設，顯示提示
-                self.preset_combo.addItem("（尚無預設，請先儲存）", None)
-            else:
-                for preset in presets:
-                    name = preset.get('name', '')
-                    preset_id = preset.get('preset_id', '')
-                    if name and preset_id:
-                        self.preset_combo.addItem(name, preset_id)
-                        logger.info("[BacktestView] 添加預設: {name} ({preset_id})")
-        except Exception as e:
-            import traceback
-            logger.info("[BacktestView] 載入預設列表失敗: {e}")
-            logger.error(traceback.format_exc())
-            self.preset_combo.addItem("（載入失敗）", None)
+        populate_preset_options(self.preset_combo, self.preset_service, logger)
 
     def _save_preset(self):
         """儲存策略預設"""
@@ -3148,46 +2697,11 @@ class BacktestView(QWidget):
     # ========== 選股清單相關方法 ==========
 
     def _populate_watchlist_combo(self):
-        """填充選股清單下拉選單，讀取失敗時顯示頁內警告避免誤判為空清單。"""
-        self.watchlist_combo.clear()
-        self.watchlist_combo.addItem("-- 選擇清單 --", None)
-        load_errors: List[str] = []
-
-        # 先加入跨 Tab 共用的觀察清單（如果可用）
-        if self.watchlist_service:
-            try:
-                default_watchlist = self.watchlist_service.get_default_watchlist()
-                if default_watchlist and len(default_watchlist.items) > 0:
-                    display_name = f"{default_watchlist.name} ({len(default_watchlist.items)}檔)"
-                    self.watchlist_combo.addItem(display_name, "watchlist_default")
-            except Exception as exc:
-                logger.warning("回測載入預設觀察清單失敗：%s", exc)
-                load_errors.append("預設觀察清單讀取失敗")
-
-        # 再加入 Backtest 專用的選股清單（UniverseService）
-        if self.universe_service:
-            try:
-                watchlists = self.universe_service.list_watchlists()
-                for watchlist in watchlists:
-                    name = watchlist.get('name', '')
-                    count = watchlist.get('count', 0)
-                    watchlist_id = watchlist.get('watchlist_id', '')
-                    display_name = f"{name} ({count}檔)"
-                    self.watchlist_combo.addItem(display_name, watchlist_id)
-            except Exception as exc:
-                logger.warning("回測載入選股清單失敗：%s", exc)
-                load_errors.append("回測選股清單讀取失敗")
-
-        status_label = self.watchlist_status_label
-        if status_label is not None:
-            if load_errors:
-                status_label.setText(f"⚠ {'、'.join(load_errors)}（與空清單不同，請稍後重試或檢查資料來源）。")
-                status_label.setToolTip("、".join(load_errors))
-                status_label.show()
-            else:
-                status_label.clear()
-                status_label.setToolTip("")
-                status_label.hide()
+        """讀取回測清單並保留與空清單不同的失敗提示。"""
+        populate_watchlist_options(
+            self.watchlist_combo, self.watchlist_service, self.universe_service,
+            self.watchlist_status_label, logger,
+        )
 
     def _on_stock_mode_changed(self, mode: str):
         """股票模式切換"""
@@ -3199,47 +2713,16 @@ class BacktestView(QWidget):
             QMessageBox.warning(self, "錯誤", "選股清單服務未初始化")
             return
 
-        # 創建管理對話框
-        dialog = QDialog(self)
-        dialog.setWindowTitle("管理選股清單")
-        dialog.setMinimumSize(520, 460)
-        dialog_layout = QVBoxLayout(dialog)
+        def register_list(watchlist):
+            self.watchlist_manage_list = watchlist
+            self._refresh_watchlist_manage_list()
 
-        # 清單列表
-        list_group = QGroupBox("選股清單")
-        list_layout = QVBoxLayout()
-
-        self.watchlist_manage_list = QListWidget()
-        ensure_visible_rows(self.watchlist_manage_list, rows=5)
-        self._refresh_watchlist_manage_list()
-        list_layout.addWidget(self.watchlist_manage_list)
-
-        # 按鈕行
-        btn_row = QHBoxLayout()
-
-        create_btn = QPushButton("新增")
-        create_btn.clicked.connect(lambda: self._create_watchlist(dialog))
-        btn_row.addWidget(create_btn)
-
-        edit_btn = QPushButton("編輯")
-        edit_btn.clicked.connect(lambda: self._edit_watchlist(dialog))
-        btn_row.addWidget(edit_btn)
-
-        delete_btn = QPushButton("刪除")
-        delete_btn.clicked.connect(lambda: self._delete_watchlist(dialog))
-        btn_row.addWidget(delete_btn)
-
-        btn_row.addStretch()
-        list_layout.addLayout(btn_row)
-
-        list_group.setLayout(list_layout)
-        dialog_layout.addWidget(list_group)
-
-        # 關閉按鈕
-        close_btn = QPushButton("關閉")
-        close_btn.clicked.connect(dialog.accept)
-        dialog_layout.addWidget(close_btn)
-
+        dialog = build_watchlist_manager(
+            self, QDialog, register_list,
+            lambda dialog: self._create_watchlist(dialog),
+            lambda dialog: self._edit_watchlist(dialog),
+            lambda dialog: self._delete_watchlist(dialog),
+        )
         dialog.exec()
 
         # 刷新下拉選單
@@ -3263,56 +2746,22 @@ class BacktestView(QWidget):
 
     def _create_watchlist(self, parent_dialog):
         """創建新清單"""
-        dialog = QDialog(parent_dialog)
-        dialog.setWindowTitle("新增選股清單")
-        dialog.setMinimumSize(520, 440)
-        dialog_layout = QVBoxLayout(dialog)
+        values = collect_watchlist_input(
+            parent_dialog, QDialog, QMessageBox
+        )
+        if values is None:
+            return
+        name, codes = values
 
-        dialog_layout.addWidget(QLabel("清單名稱:"))
-        name_input = QLineEdit()
-        dialog_layout.addWidget(name_input)
-
-        dialog_layout.addWidget(QLabel("股票代號（每行一個或逗號分隔）:"))
-        codes_input = QTextEdit()
-        codes_input.setMinimumHeight(200)
-        dialog_layout.addWidget(codes_input)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        from ui_qt.utils.date_format import localize_button_box
-        localize_button_box(buttons)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        dialog_layout.addWidget(buttons)
-
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            name = name_input.text().strip()
-            if not name:
-                QMessageBox.warning(parent_dialog, "錯誤", "請輸入清單名稱")
-                return
-
-            # 解析股票代號
-            codes_text = codes_input.toPlainText().strip()
-            codes = []
-            for line in codes_text.split('\n'):
-                line = line.strip()
-                if ',' in line:
-                    codes.extend([c.strip() for c in line.split(',') if c.strip()])
-                elif line:
-                    codes.append(line)
-
-            if not codes:
-                QMessageBox.warning(parent_dialog, "錯誤", "請輸入至少一個股票代號")
-                return
-
-            try:
-                self.universe_service.save_watchlist(
-                    name=name,
-                    codes=codes
-                )
-                QMessageBox.information(parent_dialog, "成功", f"清單已創建: {name}")
-                self._refresh_watchlist_manage_list()
-            except Exception as e:
-                QMessageBox.critical(parent_dialog, "錯誤", f"創建失敗: {str(e)}")
+        try:
+            self.universe_service.save_watchlist(
+                name=name,
+                codes=codes
+            )
+            QMessageBox.information(parent_dialog, "成功", f"清單已創建: {name}")
+            self._refresh_watchlist_manage_list()
+        except Exception as e:
+            QMessageBox.critical(parent_dialog, "錯誤", f"創建失敗: {str(e)}")
 
     def _edit_watchlist(self, parent_dialog):
         """編輯清單"""
@@ -3327,57 +2776,23 @@ class BacktestView(QWidget):
             QMessageBox.warning(parent_dialog, "錯誤", "載入清單失敗")
             return
 
-        dialog = QDialog(parent_dialog)
-        dialog.setWindowTitle("編輯選股清單")
-        dialog.setMinimumSize(520, 440)
-        dialog_layout = QVBoxLayout(dialog)
+        values = collect_watchlist_input(
+            parent_dialog, QDialog, QMessageBox, name=watchlist.name, codes=watchlist.codes, editing=True
+        )
+        if values is None:
+            return
+        name, codes = values
 
-        dialog_layout.addWidget(QLabel("清單名稱:"))
-        name_input = QLineEdit(watchlist.name)
-        dialog_layout.addWidget(name_input)
-
-        dialog_layout.addWidget(QLabel("股票代號（每行一個或逗號分隔）:"))
-        codes_input = QTextEdit('\n'.join(watchlist.codes))
-        codes_input.setMinimumHeight(200)
-        dialog_layout.addWidget(codes_input)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        from ui_qt.utils.date_format import localize_button_box
-        localize_button_box(buttons)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        dialog_layout.addWidget(buttons)
-
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            name = name_input.text().strip()
-            if not name:
-                QMessageBox.warning(parent_dialog, "錯誤", "請輸入清單名稱")
-                return
-
-            # 解析股票代號
-            codes_text = codes_input.toPlainText().strip()
-            codes = []
-            for line in codes_text.split('\n'):
-                line = line.strip()
-                if ',' in line:
-                    codes.extend([c.strip() for c in line.split(',') if c.strip()])
-                elif line:
-                    codes.append(line)
-
-            if not codes:
-                QMessageBox.warning(parent_dialog, "錯誤", "請輸入至少一個股票代號")
-                return
-
-            try:
-                self.universe_service.save_watchlist(
-                    name=name,
-                    codes=codes,
-                    watchlist_id=watchlist_id  # 更新現有清單
-                )
-                QMessageBox.information(parent_dialog, "成功", f"清單已更新: {name}")
-                self._refresh_watchlist_manage_list()
-            except Exception as e:
-                QMessageBox.critical(parent_dialog, "錯誤", f"更新失敗: {str(e)}")
+        try:
+            self.universe_service.save_watchlist(
+                name=name,
+                codes=codes,
+                watchlist_id=watchlist_id  # 更新現有清單
+            )
+            QMessageBox.information(parent_dialog, "成功", f"清單已更新: {name}")
+            self._refresh_watchlist_manage_list()
+        except Exception as e:
+            QMessageBox.critical(parent_dialog, "錯誤", f"更新失敗: {str(e)}")
 
     def _delete_watchlist(self, parent_dialog):
         """刪除清單"""
@@ -3505,29 +2920,12 @@ class BacktestView(QWidget):
         )
 
     def _get_stock_codes(self) -> List[str]:
-        """獲取要回測的股票代號列表"""
-        mode = self.stock_mode_combo.currentText()
-
-        if mode == "單一股票":
-            code = self.stock_code_input.text().strip()
-            return [code] if code else []
-        else:  # 選股清單
-            watchlist_id = self.watchlist_combo.currentData()
-            if not watchlist_id:
-                return []
-
-            # 檢查是否為跨 Tab 共用的觀察清單
-            if watchlist_id == "watchlist_default" and self.watchlist_service:
-                return self.watchlist_service.get_stock_codes()
-
-            # 否則使用 Backtest 專用的選股清單
-            if not self.universe_service:
-                return []
-
-            watchlist = self.universe_service.load_watchlist(watchlist_id)
-            if watchlist:
-                return watchlist.codes
-            return []
+        """獲取要回測的股票代號列表。"""
+        return selected_stock_codes(
+            self.stock_mode_combo.currentText(), lambda: self.stock_code_input.text(),
+            lambda: self.watchlist_combo.currentData(), lambda: self.watchlist_service,
+            lambda: self.universe_service,
+        )
 
     # ========== 回測結果保存相關方法 ==========
 
@@ -3649,6 +3047,17 @@ class BacktestView(QWidget):
         self.current_recommendation_registry_run_id = metadata.run_id
         return metadata.run_id
 
+    def _invalidate_registry_portfolio_read(self) -> None:
+        """選取其他結果或開始新研究時，取消並丟棄舊讀回。"""
+        self._registry_portfolio_open_request_id += 1
+        cancelled = False
+        for worker in tuple(self._registry_portfolio_workers):
+            if worker.isRunning():
+                worker.cancel(cooperative=True, wait=False)
+                cancelled = True
+        if cancelled:
+            self._set_execution_status("已切換來源｜不再套用先前讀回")
+
     def _open_recommendation_registry_run(
         self,
         metadata: ResearchRunMetadataDTO,
@@ -3662,52 +3071,65 @@ class BacktestView(QWidget):
             QMessageBox.warning(self, "無法開啟", "只支援開啟 Registry 推薦回放。")
             return
         run_id = metadata.run_id
-        self._registry_portfolio_open_request_id += 1
+        self._invalidate_registry_portfolio_read()
         request_id = self._registry_portfolio_open_request_id
         execution_generation = self._execution_generation
+
+        self._set_execution_status(
+            "正在讀取已保存推薦回放", "正在背景核對來源與完整性；現有結果會保留。"
+        )
+        config = self.config
+        service = self.research_run_service
+
+        def read_task(cancel_callback=None):
+            try:
+                result = read_exact_portfolio_result(
+                    config, service, metadata, cancel_callback=cancel_callback
+                )
+                return request_id, execution_generation, metadata, result, None
+            except Exception as exc:
+                return request_id, execution_generation, metadata, None, exc
+
+        worker = TaskWorker(read_task)
+        self._registry_portfolio_workers.add(worker)
+        worker.finished.connect(self._on_registry_portfolio_read_finished)
+        worker.native_thread_finished.connect(self._on_registry_portfolio_worker_finished)
+        worker.native_thread_finished.connect(worker.deleteLater)
+        worker.start()
+
+    @Slot()
+    def _on_registry_portfolio_worker_finished(self) -> None:
+        worker = self.sender()
+        self._registry_portfolio_workers.discard(worker)
+
+    @Slot(object)
+    def _on_registry_portfolio_read_finished(self, outcome: object) -> None:
         from app_module.recommendation.portfolio_result_reader import (
             PortfolioResultReadbackUnavailable,
             RecommendationPortfolioResultReadbackError,
-            RecommendationPortfolioResultReader,
         )
 
-        try:
-            if self.config is None:
-                raise RuntimeError("缺少讀取 R012 child 所需的應用程式設定")
-            from app_module.recommendation.composition import build_recommendation_composition
-
-            composition = build_recommendation_composition(self.config)
-            reader = RecommendationPortfolioResultReader(
-                self.research_run_service,
-                composition.persistence,
-            )
-            from app_module.saved_strategy_rule_card import metadata_sha256
-            before = self.research_run_service.repository.get_metadata(run_id)
-            if before is None or metadata_sha256(before) != metadata_sha256(metadata):
-                raise ValueError("選取的 Registry 推薦回放來源已修訂")
-            result = reader.read(run_id)
-            after = self.research_run_service.repository.get_metadata(run_id)
-            if after is None or metadata_sha256(after) != metadata_sha256(metadata):
-                raise ValueError("Registry 推薦回放讀取期間來源已修訂")
-        except Exception as exc:
-            if (
-                request_id == self._registry_portfolio_open_request_id
-                and execution_generation == self._execution_generation
-            ):
-                message = (
-                    str(exc)
-                    if isinstance(exc, RecommendationPortfolioResultReadbackError)
-                    else "Registry portfolio 完整性讀取失敗；沒有套用部分結果。"
-                )
-                QMessageBox.critical(self, "推薦回放讀回失敗", message)
+        if not isinstance(outcome, tuple) or len(outcome) != 5:
             return
-
+        request_id, execution_generation, metadata, result, error = outcome
         if (
-            request_id != self._registry_portfolio_open_request_id
+            self._portfolio_history_shutdown
+            or request_id != self._registry_portfolio_open_request_id
             or execution_generation != self._execution_generation
         ):
             return
+        if error is not None:
+            message = (
+                str(error)
+                if isinstance(error, RecommendationPortfolioResultReadbackError)
+                else "Registry portfolio 完整性讀取失敗；沒有套用部分結果。"
+            )
+            self._set_execution_status("推薦回放讀回失敗｜保留原結果", message)
+            QMessageBox.critical(self, "推薦回放讀回失敗", message)
+            return
+        run_id = metadata.run_id
         if isinstance(result, PortfolioResultReadbackUnavailable):
+            self._set_execution_status("完整推薦回放不可用｜保留原結果")
             QMessageBox.information(
                 self,
                 "完整結果不可用",
@@ -3716,6 +3138,7 @@ class BacktestView(QWidget):
             )
             return
         if type(result) is not RecommendationPortfolioBacktestResultDTO:
+            self._set_execution_status("推薦回放讀回失敗｜保留原結果")
             QMessageBox.critical(
                 self,
                 "推薦回放讀回失敗",
@@ -3734,6 +3157,7 @@ class BacktestView(QWidget):
             dict(config_snapshot) if isinstance(config_snapshot, dict) else {}
         )
         self._show_recommendation_portfolio_result(result, result_source="registry")
+        self._set_execution_status("已讀取保存推薦回放｜來源完整性已核對")
         self.save_portfolio_result_btn.setEnabled(False)
         self.delete_portfolio_result_btn.setEnabled(False)
         self.promote_portfolio_result_btn.setEnabled(False)
@@ -3865,26 +3289,10 @@ class BacktestView(QWidget):
         default_name = f"{stock_code}_{strategy_id}_{timestamp}"
 
         # 彈出對話框輸入名稱和備註
-        dialog = QDialog(self)
-        dialog.setWindowTitle("保存回測並加入比較籃" if compare_after else "保存回測結果")
-        dialog.setMinimumWidth(min(520, max(280, self.width() - 24)))
-        dialog_layout = QVBoxLayout(dialog)
-
-        dialog_layout.addWidget(QLabel("執行名稱:"))
-        name_input = QLineEdit(default_name)
-        dialog_layout.addWidget(name_input)
-
-        dialog_layout.addWidget(QLabel("備註（可選）:"))
-        notes_input = QTextEditDialog()
-        notes_input.setMaximumHeight(100)
-        dialog_layout.addWidget(notes_input)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        from ui_qt.utils.date_format import localize_button_box
-        localize_button_box(buttons)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        dialog_layout.addWidget(buttons)
+        dialog, name_input, notes_input = build_save_dialog(
+            self, QDialog, QTextEditDialog, "保存回測並加入比較籃" if compare_after else "保存回測結果",
+            default_name, min(520, max(280, self.width() - 24)),
+        )
 
         if dialog.exec() == QDialog.DialogCode.Accepted:
             run_name = name_input.text().strip() or default_name
@@ -3977,169 +3385,51 @@ class BacktestView(QWidget):
         # 1. 檢查升級條件
         criteria = self.promotion_service.check_promotion_criteria(run_id)
 
-        # 顯示檢查結果對話框
-        dialog = QDialog(self)
-        dialog.setWindowTitle("升級條件檢查")
-        dialog.setMinimumSize(620, 460)
-        dialog_layout = QVBoxLayout(dialog)
+        details = collect_promotion_details(self, QDialog, QTextEditDialog, criteria)
+        if details is None:
+            return
+        version_name, notes = details
 
-        dialog_layout.addWidget(QLabel("升級條件檢查結果:"))
-        result_text = QTextEditDialog()
-        result_text.setReadOnly(True)
-        result_text.setMinimumHeight(200)
-        result_text.setMaximumHeight(320)
-
-        if criteria.passed:
-            result_text.setPlainText("✓ 通過升級條件\n\n" + "\n".join(criteria.reasons))
-        else:
-            result_text.setPlainText("✗ 未通過升級條件\n\n" + "\n".join(criteria.reasons))
-
-        dialog_layout.addWidget(result_text)
-
-        if not criteria.passed:
-            # 如果未通過，只顯示確定按鈕
-            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
-            from ui_qt.utils.date_format import localize_button_box
-            localize_button_box(buttons)
-            buttons.accepted.connect(dialog.accept)
-            dialog_layout.addWidget(buttons)
-            dialog.exec()
+        should_promote, advice_contract = self._collect_strategy_advice_contract()
+        if not should_promote:
             return
 
-        # 2. 如果通過，顯示升級對話框
-        dialog_layout.addWidget(QLabel("\n版本名稱（可選）:"))
-        name_input = QLineEdit()
-        name_input.setPlaceholderText("留空則自動生成")
-        dialog_layout.addWidget(name_input)
+        try:
+            version_id = self.promotion_service.promote_to_strategy_version(
+                run_id=run_id,
+                version_name=version_name,
+                notes=notes,
+                advice_contract=advice_contract,
+            )
 
-        dialog_layout.addWidget(QLabel("備註（可選）:"))
-        notes_input = QTextEditDialog()
-        notes_input.setMaximumHeight(100)
-        dialog_layout.addWidget(notes_input)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        from ui_qt.utils.date_format import localize_button_box
-        localize_button_box(buttons)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        dialog_layout.addWidget(buttons)
-
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            version_name = name_input.text().strip() or None
-            notes = notes_input.toPlainText().strip() or None
-
-            should_promote, advice_contract = self._collect_strategy_advice_contract()
-            if not should_promote:
-                return
-
-            try:
-                version_id = self.promotion_service.promote_to_strategy_version(
-                    run_id=run_id,
-                    version_name=version_name,
-                    notes=notes,
-                    advice_contract=advice_contract,
+            if version_id:
+                advice_contract_status = (
+                    f"已保存並讀回核對（{advice_contract.contract_sha256}）"
+                    if advice_contract is not None
+                    else "未提供；此版本不會輸出 Guided 新增候選"
                 )
-
-                if version_id:
-                    advice_contract_status = (
-                        f"已保存並讀回核對（{advice_contract.contract_sha256}）"
-                        if advice_contract is not None
-                        else "未提供；此版本不會輸出 Guided 新增候選"
-                    )
-                    QMessageBox.information(
-                        self,
-                        "策略版本已建立並核對",
-                        f"版本 ID：{version_id}\n"
-                        f"顯示名稱：{version_name or '自動生成'}\n"
-                        f"Research Run：{run_id}\n"
-                        "Registry 關聯與版本來源已讀回核對。\n"
-                        f"Advice 作者契約：{advice_contract_status}\n\n"
-                        "此升版不代表正式 Gate 接受；正式 Advice 仍依版本資格與來源證據判定。"
-                    )
-                    self._on_strategy_version_promoted(version_id)
-                else:
-                    QMessageBox.warning(
-                        self,
-                        "失敗",
-                        "升級失敗，請檢查升級條件"
-                    )
-            except Exception as e:
-                QMessageBox.critical(self, "錯誤", f"升級失敗: {str(e)}")
+                QMessageBox.information(
+                    self,
+                    "策略版本已建立並核對",
+                    f"版本 ID：{version_id}\n"
+                    f"顯示名稱：{version_name or '自動生成'}\n"
+                    f"Research Run：{run_id}\n"
+                    "Registry 關聯與版本來源已讀回核對。\n"
+                    f"Advice 作者契約：{advice_contract_status}\n\n"
+                    "此升版不代表正式 Gate 接受；正式 Advice 仍依版本資格與來源證據判定。"
+                )
+                self._on_strategy_version_promoted(version_id)
+            else:
+                QMessageBox.warning(
+                    self,
+                    "失敗",
+                    "升級失敗，請檢查升級條件"
+                )
+        except Exception as e:
+            QMessageBox.critical(self, "錯誤", f"升級失敗: {str(e)}")
 
     def _collect_strategy_advice_contract(self) -> tuple[bool, Optional[StrategyAdviceContract]]:
-        """收集策略作者明確輸入；略過時回傳 None，不從回測內容推論。"""
-        dialog = QDialog(self)
-        dialog.setWindowTitle("策略作者建議契約")
-        dialog.setMinimumWidth(620)
-        layout = QVBoxLayout(dialog)
-        layout.addWidget(QLabel(
-            "請由策略作者填寫版本化建議依據；內容不會由回測績效或推薦理由自動產生。"
-            "略過會建立沒有 Advice 契約的版本；策略版本的契約欄位只能建立時保存，不能事後補綁，該版本也不會輸出 Guided 新增候選。"
-            "若要使用 Guided，請在新的合格回測升版時填妥契約。"
-        ))
-
-        form = QFormLayout()
-        thesis_input = QTextEditDialog()
-        thesis_input.setPlaceholderText("說明此策略在什麼條件下提出目前的建議，以及主要依據。")
-        thesis_input.setMinimumHeight(90)
-        form.addRow("進場論點（必填）", thesis_input)
-
-        invalidation_input = QTextEditDialog()
-        invalidation_input.setPlaceholderText("每行一項失效條件；例如策略假設不再成立的可觀測條件。")
-        invalidation_input.setMinimumHeight(90)
-        form.addRow("失效條件（每行一項）", invalidation_input)
-
-        holding_horizon_input = QLineEdit()
-        holding_horizon_input.setPlaceholderText("由策略作者聲明，例如 5–10 個交易日")
-        form.addRow("策略作者持有期間", holding_horizon_input)
-
-        review_cadence_input = QLineEdit()
-        review_cadence_input.setPlaceholderText("由策略作者聲明，例如每個交易日收盤後")
-        form.addRow("檢視頻率", review_cadence_input)
-        layout.addLayout(form)
-
-        button_box = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
-        )
-        from ui_qt.utils.date_format import localize_button_box
-        localize_button_box(button_box)
-        skip_button = button_box.addButton(
-            "略過（此版本無 Guided 新增候選）",
-            QDialogButtonBox.ButtonRole.ActionRole,
-        )
-        layout.addWidget(button_box)
-
-        contract_holder: list[StrategyAdviceContract] = []
-
-        def save_contract() -> None:
-            conditions = tuple(
-                line.strip()
-                for line in invalidation_input.toPlainText().splitlines()
-                if line.strip()
-            )
-            try:
-                contract = StrategyAdviceContract(
-                    thesis=thesis_input.toPlainText().strip(),
-                    invalidation_conditions=conditions,
-                    holding_horizon=holding_horizon_input.text().strip(),
-                    review_cadence=review_cadence_input.text().strip(),
-                )
-            except (TypeError, ValueError) as exc:
-                QMessageBox.warning(dialog, "契約欄位未完成", str(exc))
-                return
-            contract_holder.append(contract)
-            dialog.accept()
-
-        button_box.accepted.connect(save_contract)
-        button_box.rejected.connect(dialog.reject)
-        skip_button.clicked.connect(lambda: dialog.done(2))
-
-        result = dialog.exec()
-        if result == QDialog.DialogCode.Accepted:
-            return True, contract_holder[0]
-        if result == 2:
-            return True, None
-        return False, None
+        return collect_strategy_advice_contract(self, QDialog)
 
     def _refresh_history(self):
         """重新整理歷史列表"""
@@ -4176,32 +3466,14 @@ class BacktestView(QWidget):
         runs = fetched[:100]
         self._history_has_older = len(fetched) > 100
         self._history_last_cursor = self._history_cursor_for_run(runs[-1]) if runs else None
-        for run in runs:
-            run_name = run.get('run_name', '')
-            stock_code = run.get('stock_code', '')
-            strategy_id = run.get('strategy_id', '')
-            created_at = str(run.get('created_at') or '')
-
-            # 格式化日期
-            try:
-                dt = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
-                date_str = dt.strftime('%Y-%m-%d %H:%M')
-            except (ValueError, TypeError):
-                date_str = created_at[:16] if created_at else "保存時間未提供"
-
-            display_text = f"{run_name} | {stock_code} | {strategy_id} | {date_str}"
+        entries, scope = project_legacy_history_page(
+            runs, self._history_page_index, self._history_has_older
+        )
+        for display_text, run_id in entries:
             item = QListWidgetItem(display_text)
-            item.setData(Qt.ItemDataRole.UserRole, run.get('run_id'))
+            item.setData(Qt.ItemDataRole.UserRole, run_id)
             self.history_list.addItem(item)
 
-        page_number = self._history_page_index + 1
-        older_text = "尚有較舊結果" if self._history_has_older else "已到最舊結果"
-        if not runs and page_number == 1:
-            scope = "目前沒有保存的 legacy 回測結果"
-        elif not runs:
-            scope = "此頁沒有結果；請返回前一頁"
-        else:
-            scope = f"第 {page_number} 頁｜本頁 {len(runs)} 筆｜{older_text}"
         self.history_scope_label.setText(scope)
         self.history_previous_btn.setEnabled(self._history_page_index > 0)
         self.history_next_btn.setEnabled(self._history_has_older)
@@ -4222,21 +3494,8 @@ class BacktestView(QWidget):
         self._history_page_index -= 1
         self._show_history_page()
 
-    def _load_history_run(self, item: QListWidgetItem, *, run_data: dict[str, Any] | None = None):
-        """載入歷史回測結果"""
-        if not self.run_repository and run_data is None:
-            return
-
-        run_id = item.data(Qt.ItemDataRole.UserRole)
-        if not run_id:
-            return
-
-        if run_data is None:
-            run_data = self.run_repository.load_run_data(run_id)
-        if not run_data:
-            QMessageBox.warning(self, "錯誤", "載入失敗")
-            return
-
+    def _set_saved_run_context(self, run_id: str, run_data: dict[str, Any]):
+        """套用同一保存 run 的唯讀身分、參數及原始診斷。"""
         self.current_run_id = run_id
         self.current_run_params = {
             "stock_code": run_data.get("stock_code", ""),
@@ -4262,69 +3521,31 @@ class BacktestView(QWidget):
             # Legacy payload 只讀；缺欄位由 builder 顯示 unknown，不回抓或重算。
             result_panel.update_analyst_diagnostics(build_backtest_analyst_diagnostics(run_data=run_data))
 
-        # 顯示摘要
-        contract_declared, contract_metrics = saved_backtest_metric_projection(run_data)
-        metric_source = contract_metrics if contract_declared else run_data
-        if metric_source is None:
-            metric_source = {}
+        return result_panel
 
-        def saved_number(key: str, *, percent: bool = False) -> str:
-            value = metric_source.get(key)
-            if value is None:
-                return "未知"
-            try:
-                number = Decimal(str(value))
-                if not number.is_finite():
-                    return "未知"
-                return f"{number * Decimal('100'):.2f}%" if percent else f"{number:.2f}"
-            except (ValueError, ArithmeticError):
-                return "未知"
+    def _load_history_run(self, item: QListWidgetItem, *, run_data: dict[str, Any] | None = None):
+        """載入歷史回測結果"""
+        if not self.run_repository and run_data is None:
+            return
 
-        pair_count = metric_source.get("total_trades")
-        if type(pair_count) is not int or pair_count < 0:
-            pair_count = None
-        summary_lines = [
-            f"執行名稱: {run_data.get('run_name', '')}",
-            f"Registry run：{run_id}",
-            f"股票代號: {run_data.get('stock_code', '')}",
-            f"日期範圍: {run_data.get('start_date', '')} ~ {run_data.get('end_date', '')}",
-            f"策略: {run_data.get('strategy_id', '')}",
-            "",
-            "=== 績效摘要 ===",
-            f"總報酬率: {saved_number('total_return', percent=True)}",
-            f"年化報酬率: {saved_number('annual_return', percent=True)}",
-            f"夏普比率: {saved_number('sharpe_ratio')}",
-            f"最大回撤: {saved_number('max_drawdown', percent=True)}",
-            f"勝率: {saved_number('win_rate', percent=True)}",
-            f"總交易次數: {pair_count if pair_count is not None else '未知'}（已完成進出場配對）",
-        ]
-        saved_trades = run_data.get('trade_list')
-        saved_detail_rows = len(saved_trades) if isinstance(saved_trades, pd.DataFrame) else None
-        summary_lines.append(
-            "同一保存 run｜完成進出場配對數："
-            f"{pair_count if pair_count is not None else '未提供'}；"
-            "實際成交筆數：此歷史紀錄未提供；"
-            f"交易明細列數：{saved_detail_rows if saved_detail_rows is not None else '未提供'}；"
-            "期末持股：此歷史紀錄未提供。"
+        run_id = item.data(Qt.ItemDataRole.UserRole)
+        if not run_id:
+            return
+
+        self._invalidate_registry_portfolio_read()
+        if run_data is None:
+            run_data = self.run_repository.load_run_data(run_id)
+        if not run_data:
+            QMessageBox.warning(self, "錯誤", "載入失敗")
+            return
+
+        result_panel = self._set_saved_run_context(run_id, run_data)
+
+        self.summary_text.setPlainText(
+            format_saved_result_summary(run_data, run_id, saved_backtest_metric_projection)
         )
-        if saved_detail_rows is not None and pair_count is not None and saved_detail_rows != pair_count:
-            summary_lines.append("⚠ 保存的完成配對數與交易明細列數不一致；暫勿依明細判讀。")
-        if pair_count == 0:
-            summary_lines.append("尚無已完成交易；配對數為 0 不代表沒有成交或期末沒有持股。")
 
-        self.summary_text.setPlainText("\n".join(summary_lines))
-
-        # 顯示交易明細
-        if 'trade_list' in run_data and isinstance(run_data['trade_list'], pd.DataFrame):
-            trade_list = run_data['trade_list']
-            if len(trade_list) > 0:
-                self.trades_model = PandasTableModel(_trade_display_frame(trade_list), sort_key=research_sort_key)
-                self.result_panel.set_trades_table_model(self.trades_model)
-                self.trades_table.resizeColumnsToContents()
-            else:
-                self.result_panel.set_trades_table_model(None)
-        else:
-            self.result_panel.set_trades_table_model(None)
+        self._show_trade_details(run_data)
 
         if result_panel is not None and hasattr(result_panel, "set_research_mode"):
             if self._product_section is not None:
@@ -4337,6 +3558,7 @@ class BacktestView(QWidget):
 
     def _open_research_history_result(self, selected: Any) -> None:
         """lookup 已核對 exact 來源；回到既有結果呈現，不重跑或借另一份結果。"""
+        self._invalidate_registry_portfolio_read()
         from app_module.research_history_lookup import REGISTRY_BACKTEST_TYPES
         entry, loaded = selected.entry, selected.result
         if entry.source_kind == "registry" and entry.run_type == "recommendation_portfolio":
@@ -4414,51 +3636,16 @@ class BacktestView(QWidget):
         if reply != QMessageBox.StandardButton.Yes:
             return
 
-        # 執行刪除
-        deleted_count = 0
-        deleted_run_ids = []
-        failed_count = 0
-        failed_names = []
+        result = delete_history_runs(
+            self.run_repository,
+            (item.data(Qt.ItemDataRole.UserRole) for item in selected_items),
+            logger,
+        )
+        level, title, message = describe_history_deletion(result)
+        getattr(QMessageBox, level)(self, title, message)
 
-        for item in selected_items:
-            run_id = item.data(Qt.ItemDataRole.UserRole)
-            if not run_id:
-                continue
-
-            # 獲取名稱用於錯誤提示
-            run = self.run_repository.load_run(run_id)
-            run_name = run.run_name if run else run_id
-
-            try:
-                if self.run_repository.delete_run(run_id):
-                    deleted_count += 1
-                    deleted_run_ids.append(run_id)
-                else:
-                    failed_count += 1
-                    failed_names.append(run_name)
-            except Exception as e:
-                failed_count += 1
-                failed_names.append(run_name)
-                logger.info("[BacktestView] 刪除回測結果失敗 {run_id}: {e}")
-
-        # 顯示結果
-        if failed_count == 0:
-            if deleted_count == 1:
-                QMessageBox.information(self, "成功", "回測結果已刪除")
-            else:
-                QMessageBox.information(self, "成功", f"已刪除 {deleted_count} 個回測結果")
-        else:
-            msg = f"成功刪除 {deleted_count} 個結果"
-            if failed_count > 0:
-                msg += f"\n失敗 {failed_count} 個結果"
-                if len(failed_names) <= 5:
-                    msg += f":\n" + "\n".join(failed_names)
-                else:
-                    msg += f":\n" + "\n".join(failed_names[:5]) + f"\n... 還有 {len(failed_names) - 5} 個"
-            QMessageBox.warning(self, "部分成功", msg)
-
-        if deleted_run_ids:
-            self._on_research_run_deleted(", ".join(deleted_run_ids))
+        if result.deleted_ids:
+            self._on_research_run_deleted(", ".join(result.deleted_ids))
             self._refresh_history()
             if hasattr(self, "chart_run_combo"):
                 self._update_chart_run_combo()
@@ -4478,44 +3665,23 @@ class BacktestView(QWidget):
             run_id = item.data(Qt.ItemDataRole.UserRole)
             run = self.run_repository.load_run(run_id)
             if run:
-                runs_data.append(run)
+                runs_data.append((run_id, run))
 
         if len(runs_data) < 2:
             QMessageBox.warning(self, "錯誤", "無法載入足夠的結果")
             return
 
-        # 建立比較表格（保存 run_id 用於雙擊載入）
-        compare_data = []
-        self.compare_runs_data = []  # 保存原始 run 數據，用於雙擊時獲取 run_id
-
-        for item in selected_items:
-            run_id = item.data(Qt.ItemDataRole.UserRole)
-            run = self.run_repository.load_run(run_id)
-            if run:
-                self.compare_runs_data.append({
-                    'run_id': run_id,
-                    'run': run
-                })
-                compare_data.append({
-                    '執行名稱': run.run_name,
-                    '股票代號': run.stock_code,
-                    '策略': run.strategy_id,
-                    '總報酬率%': saved_backtest_percent(run.total_return),
-                    '年化報酬率%': saved_backtest_percent(run.annual_return),
-                    '夏普比率': saved_backtest_number(run.sharpe_ratio),
-                    '最大回撤%': saved_backtest_percent(run.max_drawdown),
-                    '勝率%': saved_backtest_percent(run.win_rate),
-                    '交易次數': Decimal(run.total_trades) if type(run.total_trades) is int and run.total_trades >= 0 else None,
-                    '期望值%': saved_backtest_percent(run.expectancy),
-                    '獲利因子': None,
-                    '獲利因子狀態': '舊保存欄位未附語意版本；未驗證',
-                })
-
-        compare_df = pd.DataFrame(compare_data)
+        self.compare_runs_data = [
+            {"run_id": run_id, "run": run} for run_id, run in runs_data
+        ]
+        compare_df = build_legacy_comparison_frame(runs_data)
         self.compare_model = PandasTableModel(compare_df, sort_key=research_sort_key, decimal_places_by_column={
             '總報酬率%': 2, '年化報酬率%': 2, '夏普比率': 2,
             '最大回撤%': 2, '勝率%': 2, '交易次數': 0, '期望值%': 2,
         })
+        self.compare_model.setVisibleColumns(
+            [column for column in compare_df.columns if column != "_run_id"]
+        )
         self.compare_table.setModel(self.compare_model)
         self.compare_table.resizeColumnsToContents()
         clamp_table_column_widths(self.compare_table)
@@ -4528,13 +3694,13 @@ class BacktestView(QWidget):
         if not hasattr(self, 'compare_runs_data') or not self.compare_runs_data:
             return
 
-        # 獲取選中的行
         row = index.row()
-        if row >= len(self.compare_runs_data):
+        displayed = self.compare_model.getDataFrame()
+        if row < 0 or row >= len(displayed) or "_run_id" not in displayed:
             return
-
-        # 獲取對應的 run_id
-        run_id = self.compare_runs_data[row]['run_id']
+        run_id = displayed.iloc[row]["_run_id"]
+        if not run_id:
+            return
 
         # 載入並切換到結果 Tab
         self._load_run_and_switch_tab(run_id)
@@ -4562,310 +3728,20 @@ class BacktestView(QWidget):
 
     def _update_optimization_params_form(self):
         """更新參數最佳化表單（當策略改變時）"""
-        if not hasattr(self, 'optimization_params_layout'):
+        if not hasattr(self, "optimization_params_layout"):
             return
 
-        # 檢查參數最佳化區塊是否勾選
-        # 如果沒有勾選，不更新參數最佳化表單
-        if hasattr(self, 'optimization_group') and not self.optimization_group.isChecked():
-            # 如果沒有勾選，清空表單但不顯示提示
-            while self.optimization_params_layout.count():
-                child = self.optimization_params_layout.takeAt(0)
-                if child.widget():
-                    child.widget().deleteLater()
+        def reset_widgets():
             self.optimization_param_widgets = {}
-            return
+            return self.optimization_param_widgets
 
-        # 清除舊的參數控件
-        while self.optimization_params_layout.count():
-            child = self.optimization_params_layout.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
-
-        self.optimization_param_widgets = {}
-
-        # 獲取當前策略的參數
-        strategy_id = self.strategy_combo.currentData()
-        if not strategy_id:
-            # 如果沒有選擇策略，顯示提示標籤
-            hint_label = QLabel("請先選擇策略，參數範圍設定將自動顯示")
-            hint_label.setStyleSheet("color: #888; font-style: italic;")
-            self.optimization_params_layout.addRow(hint_label)
-            return
-
-        try:
-            strategies = StrategyRegistry.list_strategies()
-            info = strategies.get(strategy_id, {})
-
-            # 處理 StrategyMeta 對象或字典（與 _on_strategy_changed 使用相同的邏輯）
-            params = {}
-            if isinstance(info, dict):
-                # 統一參數讀取邏輯：優先讀取 params（baseline 格式），再讀取 default_params（StrategyMeta 格式）
-                params = info.get('params', {})
-                if not params:
-                    params = info.get('default_params', {})
-            else:
-                # StrategyMeta 對象
-                params = getattr(info, 'default_params', {})
-
-            # 如果 params 為空，嘗試從策略的 get_meta 獲取（直接從執行器類別獲取）
-            if not params:
-                meta = StrategyRegistry.get_strategy_meta(strategy_id)
-                if meta is not None:
-                    if isinstance(meta, dict):
-                        # baseline 策略格式：params 在 'params' 鍵下
-                        params = meta.get('params', {})
-                        # 如果還是沒有，嘗試 default_params
-                        if not params:
-                            params = meta.get('default_params', {})
-                    else:
-                        # StrategyMeta 對象格式
-                        params = getattr(meta, 'default_params', {})
-
-            # 調試：確保參數被正確讀取
-            if params:
-                logger.info("[BacktestView] 參數最佳化：成功讀取到 {len(params)} 個參數: {list(params.keys())}")
-
-            # 調試：打印參數信息（僅在開發時使用）
-            if not params:
-                logger.warning("[BacktestView] 警告：策略 {strategy_id} 沒有找到參數定義")
-                logger.info("[BacktestView] info 類型: {type(info)}")
-                if isinstance(info, dict):
-                    logger.info("[BacktestView] info keys: {list(info.keys())}")
-                    logger.info("[BacktestView] info['params']: {info.get('params', 'NOT FOUND')}")
-                    logger.info("[BacktestView] info['default_params']: {info.get('default_params', 'NOT FOUND')}")
-                # 嘗試直接從執行器獲取
-                meta = StrategyRegistry.get_strategy_meta(strategy_id)
-                if meta is not None:
-                    logger.info("[BacktestView] 嘗試直接從執行器獲取...")
-                    logger.info("[BacktestView] get_meta() 返回類型: {type(meta)}")
-                    if isinstance(meta, dict):
-                        logger.info("[BacktestView] meta keys: {list(meta.keys())}")
-                        logger.info("[BacktestView] meta['params']: {meta.get('params', 'NOT FOUND')}")
-                    elif hasattr(meta, 'default_params'):
-                        logger.info("[BacktestView] meta.default_params: {meta.default_params}")
-
-            # 調試：確保參數被正確讀取
-            if params:
-                logger.info("[BacktestView] 成功讀取到 {len(params)} 個參數: {list(params.keys())}")
-
-            # 為每個參數創建範圍設定控件
-            logger.info("[BacktestView] 開始創建參數控件，共 {len(params)} 個參數")
-            for param_name, param_info in params.items():
-                logger.info("[BacktestView] 處理參數: {param_name}, 類型: {type(param_info)}, 值: {param_info}")
-                choices = []
-                if isinstance(param_info, dict):
-                    param_type = param_info.get('type', 'float')
-                    default_value = param_info.get('default', 0)
-                    description = param_info.get('description', param_name) or param_name
-                    choices = param_info.get('choices', [])
-                else:
-                    # 簡單值格式，推斷類型
-                    default_value = param_info
-                    if param_name == 'threshold_mode':
-                        param_type = 'choice'
-                        choices = ['fixed', 'quantile']
-                    elif param_name == 'quantile_method':
-                        param_type = 'choice'
-                        choices = ['nearest_rank']
-                    elif isinstance(default_value, int):
-                        param_type = 'int'
-                    elif isinstance(default_value, float):
-                        param_type = 'float'
-                    else:
-                        param_type = 'float'  # 預設為 float
-                        try:
-                            default_value = float(default_value)
-                        except (ValueError, TypeError):
-                            default_value = 0
-                    # 生成描述（使用參數名稱）
-                    description = param_name.replace('_', ' ').title()
-
-                # 優先使用對照表中的繁體中文名稱
-                display_names = getattr(self, 'parameter_display_names', {})
-                if param_name in display_names:
-                    description = display_names[param_name]
-
-                # 創建行容器 widget，以便於整行顯示/隱藏
-                row_widget = QWidget()
-                row_widget.setMinimumWidth(420)
-                range_row = QHBoxLayout(row_widget)
-                range_row.setContentsMargins(0, 0, 0, 0)
-                range_row.setSpacing(6)
-
-                # 參數名稱標籤
-                label = QLabel(description + ":")
-                label.setFixedWidth(104)
-                range_row.addWidget(label)
-
-                # 模式選擇（固定值/範圍）
-                mode_combo = QComboBox()
-                is_fixed_only = (
-                    param_type == 'choice'
-                    or param_name == 'quantile_warmup_observations'
-                )
-                if is_fixed_only:
-                    mode_combo.addItems(["固定值"])
-                    mode_combo.setEnabled(False)
-                else:
-                    mode_combo.addItems(["固定值", "範圍"])
-                mode_combo.setCurrentText("固定值")
-                mode_combo.setMaximumWidth(80)
-                range_row.addWidget(mode_combo)
-
-                # 固定值輸入
-                if param_type == 'choice':
-                    fixed_widget = QComboBox()
-                    self._add_choice_items(fixed_widget, param_name, choices)
-                    self._set_combo_raw_value(fixed_widget, default_value)
-                    if param_name == 'threshold_mode':
-                        fixed_widget.currentIndexChanged.connect(
-                            lambda _idx=False: self._on_optimization_threshold_mode_changed()
-                        )
-                elif param_type == 'int':
-                    fixed_widget = QSpinBox()
-                    if param_name in {'buy_quantile_bp', 'sell_quantile_bp'}:
-                        fixed_widget.setRange(0, 10000)
-                    elif param_name == 'quantile_warmup_observations':
-                        fixed_widget.setRange(60, 60)
-                    else:
-                        fixed_widget.setRange(0, 1000)
-                    fixed_widget.setValue(int(default_value))
-                else:
-                    fixed_widget = QDoubleSpinBox()
-                    fixed_widget.setRange(0, 1000)
-                    fixed_widget.setValue(float(default_value))
-                    fixed_widget.setDecimals(2)
-
-                # 範圍輸入（初始隱藏）
-                range_widget = QWidget()
-                range_widget.setMinimumWidth(300)
-                range_layout = QHBoxLayout(range_widget)
-                range_layout.setContentsMargins(0, 0, 0, 0)
-
-                if param_type == 'choice':
-                    min_widget = QDoubleSpinBox()
-                    max_widget = QDoubleSpinBox()
-                    step_widget = QDoubleSpinBox()
-                    min_widget.setValue(0.0)
-                    max_widget.setValue(0.0)
-                    step_widget.setValue(0.0)
-                elif param_type == 'int':
-                    min_widget = QSpinBox()
-                    max_widget = QSpinBox()
-                    step_widget = QSpinBox()
-                    if param_name in {'buy_quantile_bp', 'sell_quantile_bp'}:
-                        min_widget.setRange(0, 10000)
-                        max_widget.setRange(0, 10000)
-                        step_widget.setRange(1, 10000)
-                        min_widget.setValue(max(0, int(default_value) - 1000))
-                        max_widget.setValue(min(10000, int(default_value) + 1000))
-                        step_widget.setValue(100)
-                    elif param_name == 'quantile_warmup_observations':
-                        min_widget.setRange(60, 60)
-                        max_widget.setRange(60, 60)
-                        step_widget.setRange(1, 1)
-                        min_widget.setValue(60)
-                        max_widget.setValue(60)
-                        step_widget.setValue(1)
-                    else:
-                        min_widget.setRange(0, 1000)
-                        max_widget.setRange(0, 1000)
-                        step_widget.setRange(1, 100)
-                        min_widget.setValue(max(0, int(default_value) - 10))
-                        max_widget.setValue(int(default_value) + 10)
-                        step_widget.setValue(1)
-                else:
-                    min_widget = QDoubleSpinBox()
-                    max_widget = QDoubleSpinBox()
-                    step_widget = QDoubleSpinBox()
-                    min_widget.setRange(0, 1000)
-                    max_widget.setRange(0, 1000)
-                    step_widget.setRange(0.1, 100)
-                    min_widget.setDecimals(2)
-                    max_widget.setDecimals(2)
-                    step_widget.setDecimals(2)
-                    min_widget.setValue(max(0.0, float(default_value) - 10))
-                    max_widget.setValue(float(default_value) + 10)
-                    step_widget.setValue(1.0)
-
-                range_layout.addWidget(QLabel("最小:"))
-                range_layout.addWidget(min_widget)
-                range_layout.addWidget(QLabel("最大:"))
-                range_layout.addWidget(max_widget)
-                range_layout.addWidget(QLabel("步長:"))
-                range_layout.addWidget(step_widget)
-
-                # 使用容器 widget 來切換顯示（避免布局問題）
-                container_widget = QWidget()
-                container_layout = QHBoxLayout(container_widget)
-                container_layout.setContentsMargins(0, 0, 0, 0)
-                container_layout.setSpacing(5)
-
-                # 將兩個 widget 都添加到容器中
-                container_layout.addWidget(fixed_widget)
-                container_layout.addWidget(range_widget)
-
-                # 切換顯示（使用 lambda 確保閉包正確綁定）
-                def make_mode_changed_handler(fixed, range_w, container):
-                    def handler(mode):
-                        if mode == "固定值":
-                            fixed.show()
-                            range_w.hide()
-                        else:  # 範圍
-                            fixed.hide()
-                            range_w.show()
-                        # 強制更新布局
-                        container.update()
-                        container.updateGeometry()
-                        # 強制父布局更新
-                        if container.parent():
-                            container.parent().update()
-                    return handler
-
-                on_mode_changed = make_mode_changed_handler(fixed_widget, range_widget, container_widget)
-                mode_combo.currentTextChanged.connect(on_mode_changed)
-                mode_combo.currentIndexChanged.connect(lambda _index: self.strategyDraftChanged.emit())
-                if isinstance(fixed_widget, QComboBox):
-                    fixed_widget.currentIndexChanged.connect(lambda _index: self.strategyDraftChanged.emit())
-                else:
-                    fixed_widget.valueChanged.connect(lambda _value: self.strategyDraftChanged.emit())
-                for control in (min_widget, max_widget, step_widget):
-                    control.valueChanged.connect(lambda _value: self.strategyDraftChanged.emit())
-                # 初始化：顯示固定值，隱藏範圍
-                on_mode_changed("固定值")
-
-                range_row.addWidget(container_widget)
-                range_row.addStretch()
-
-                self.optimization_params_layout.addRow(row_widget)
-
-                # 保存控件引用
-                self.optimization_param_widgets[param_name] = {
-                    'mode': mode_combo,
-                    'fixed': fixed_widget,
-                    'min': min_widget,
-                    'max': max_widget,
-                    'step': step_widget,
-                    'type': param_type,
-                    'row_widget': row_widget,
-                    'range': range_widget
-                }
-
-            # 如果沒有參數，顯示提示
-            if not self.optimization_param_widgets:
-                logger.warning("[BacktestView] 警告：參數讀取成功但控件未創建，params: {params}")
-                hint_label = QLabel("此策略沒有可最佳化的參數")
-                hint_label.setStyleSheet("color: #888; font-style: italic;")
-                self.optimization_params_layout.addRow(hint_label)
-            else:
-                logger.info("[BacktestView] 成功創建 {len(self.optimization_param_widgets)} 個參數控件")
-                # 觸發一次最佳化面板門檻模式切換
-                self._on_optimization_threshold_mode_changed()
-        except Exception as e:
-            import traceback
-            logger.info("[BacktestView] 更新最佳化參數表單失敗: {e}")
-            logger.error(traceback.format_exc())
+        update_optimization_params_form(
+            self.optimization_params_layout, getattr(self, "optimization_group", None),
+            self.strategy_combo, getattr(self, "parameter_display_names", {}),
+            StrategyRegistry, logger, reset_widgets, self._add_choice_items,
+            self._set_combo_raw_value, self._on_optimization_threshold_mode_changed,
+            self.strategyDraftChanged.emit,
+        )
 
     def _get_optimizer_worker_count(self) -> int:
         """取得 UI 指定的最佳化工作線程數，限制在 1..8。"""
@@ -4903,32 +3779,11 @@ class BacktestView(QWidget):
         return reply == QMessageBox.StandardButton.Yes
 
     def _on_optimization_threshold_mode_changed(self):
-        """當最佳化面板中的門檻模式改變時，動態隱藏/顯示對應的最佳化參數"""
+        """依門檻模式顯示對應的掃描參數。"""
         try:
-            widgets_dict = getattr(self, 'optimization_param_widgets', {})
-            threshold_mode_info = widgets_dict.get('threshold_mode')
-            if not threshold_mode_info:
-                return
-
-            threshold_mode_widget = threshold_mode_info.get('fixed')
-            if not threshold_mode_widget or not isinstance(threshold_mode_widget, QComboBox):
-                return
-
-            mode = self._combo_raw_value(threshold_mode_widget)
-            is_fixed = (mode == 'fixed')
-
-            # 固定分數參數
-            fixed_params = ['buy_score', 'sell_score']
-            # 分位數參數
-            quantile_params_list = ['buy_quantile_bp', 'sell_quantile_bp', 'quantile_warmup_observations', 'quantile_method']
-
-            for param_name in fixed_params:
-                if param_name in widgets_dict and 'row_widget' in widgets_dict[param_name]:
-                    widgets_dict[param_name]['row_widget'].setVisible(is_fixed)
-
-            for param_name in quantile_params_list:
-                if param_name in widgets_dict and 'row_widget' in widgets_dict[param_name]:
-                    widgets_dict[param_name]['row_widget'].setVisible(not is_fixed)
+            update_optimization_threshold_visibility(
+                getattr(self, "optimization_param_widgets", {}), self._combo_raw_value
+            )
         except Exception as e:
             import traceback
             logger.info("[BacktestView] 更新最佳化參數表單失敗: {e}")
@@ -4956,50 +3811,9 @@ class BacktestView(QWidget):
             QMessageBox.warning(self, "錯誤", "請選擇策略")
             return
 
-        # 獲取參數範圍設定
-        from app_module.optimizer_service import ParamRange
-
-        param_ranges = {}
-        base_params = {}
-
-        for param_name, widgets in getattr(self, 'optimization_param_widgets', {}).items():
-            mode = widgets['mode'].currentText()
-
-            if mode == "固定值":
-                # 固定值，加入基礎參數
-                if isinstance(widgets['fixed'], QSpinBox):
-                    base_params[param_name] = widgets['fixed'].value()
-                elif isinstance(widgets['fixed'], QComboBox):
-                    base_params[param_name] = self._combo_raw_value(widgets['fixed'])
-                else:
-                    base_params[param_name] = widgets['fixed'].value()
-            else:
-                # 範圍，加入掃描參數
-                param_type = widgets['type']
-                if param_type == 'int':
-                    min_val = widgets['min'].value()
-                    max_val = widgets['max'].value()
-                    step_val = widgets['step'].value()
-                    param_ranges[param_name] = ParamRange(
-                        name=param_name,
-                        type='int',
-                        values=[],
-                        min=min_val,
-                        max=max_val,
-                        step=step_val
-                    )
-                else:
-                    min_val = widgets['min'].value()
-                    max_val = widgets['max'].value()
-                    step_val = widgets['step'].value()
-                    param_ranges[param_name] = ParamRange(
-                        name=param_name,
-                        type='float',
-                        values=[],
-                        min=min_val,
-                        max=max_val,
-                        step=step_val
-                    )
+        param_ranges, base_params = collect_optimization_parameters(
+            getattr(self, "optimization_param_widgets", {}), self._combo_raw_value
+        )
 
         if not param_ranges:
             QMessageBox.warning(
@@ -5342,70 +4156,17 @@ class BacktestView(QWidget):
             train_report = result_data.get('train_report')
             test_report = result_data.get('test_report')
 
-            # 顯示結果
-            summary_lines = [
-                "=== Train-Test Split 驗證結果 ===",
-                "",
-                "【訓練集】",
-                f"總報酬率: {train_report.total_return * 100:.2f}%",
-                f"年化報酬率: {train_report.annual_return * 100:.2f}%",
-                f"夏普比率: {train_report.sharpe_ratio:.2f}",
-                f"最大回撤: {train_report.max_drawdown * 100:.2f}%",
-                f"勝率: {train_report.win_rate * 100:.2f}%",
-                "",
-                "【測試集】",
-                f"總報酬率: {test_report.total_return * 100:.2f}%",
-                f"年化報酬率: {test_report.annual_return * 100:.2f}%",
-                f"夏普比率: {test_report.sharpe_ratio:.2f}",
-                f"最大回撤: {test_report.max_drawdown * 100:.2f}%",
-                f"勝率: {test_report.win_rate * 100:.2f}%",
-                "",
-                "【退化分析】",
-            ]
-
-            # 計算退化程度
-            train_sharpe = train_report.sharpe_ratio if train_report.sharpe_ratio != 0 else 0.01
-            test_sharpe = test_report.sharpe_ratio
-            degradation = (test_sharpe - train_sharpe) / abs(train_sharpe) * 100 if train_sharpe != 0 else 0
-
-            summary_lines.append(f"夏普比率退化: {degradation:.2f}%")
-
-            if degradation > -20:
-                summary_lines.append("✓ 策略穩定性良好（退化 < 20%）")
-            elif degradation > -50:
-                summary_lines.append("⚠ 策略穩定性一般（退化 20-50%）")
-            else:
-                summary_lines.append("✗ 策略可能過擬合（退化 > 50%）")
-
-            reliability_notice = build_train_test_reliability_notice(
-                train_report,
-                test_report,
+            summary_text = format_train_test_summary(
+                train_report, test_report, build_train_test_reliability_notice
             )
-            summary_lines.extend(["", reliability_notice.message])
 
-            self.summary_text.setPlainText("\n".join(summary_lines))
+            self.summary_text.setPlainText(summary_text)
 
         else:  # walkforward
             results = result_data.get('results', [])
             summary = result_data.get('summary', {})
 
-            # 建立結果表格
-            import pandas as pd
-            wf_data = []
-            for r in results:
-                wf_data.append({
-                    'Fold': len(wf_data) + 1,
-                    '訓練期': f"{r.train_period[0]} ~ {r.train_period[1]}",
-                    '測試期': f"{r.test_period[0]} ~ {r.test_period[1]}",
-                    '訓練Sharpe': r.train_metrics.get('sharpe_ratio'),
-                    '測試Sharpe': r.test_metrics.get('sharpe_ratio'),
-                    '退化%': r.degradation * 100 if r.degradation is not None else None,
-                    '測試報酬率%': (
-                        r.test_metrics['total_return'] * 100 if r.test_metrics.get('total_return') is not None else None
-                    ),
-                })
-
-            wf_df = pd.DataFrame(wf_data)
+            wf_df = build_walkforward_frame(results)
             self.trades_model = PandasTableModel(
                 wf_df, sort_key=research_sort_key,
                 decimal_places_by_column={"訓練Sharpe": 2, "測試Sharpe": 2, "退化%": 1, "測試報酬率%": 2},
@@ -5413,25 +4174,11 @@ class BacktestView(QWidget):
             self.result_panel.set_trades_table_model(self.trades_model)
             self.trades_table.resizeColumnsToContents()
 
-            # 顯示摘要
-            summary_lines = [
-                "=== Walk-forward 驗證結果 ===",
-                f"總 Fold 數: {summary.get('total_folds', 0)}",
-                f"平均訓練 Sharpe: {summary.get('avg_train_sharpe', 0):.2f}",
-                f"平均測試 Sharpe: {summary.get('avg_test_sharpe', 0):.2f}",
-                f"平均退化: {summary.get('avg_degradation', 0) * 100:.1f}%",
-                f"一致性: {summary.get('consistency', 0) * 100:.1f}%",
-                "",
-                "詳細結果請查看交易明細表格"
-            ]
-
-            reliability_notice = build_walkforward_reliability_notice(
-                results,
-                summary,
+            summary_text = format_walkforward_summary(
+                results, summary, build_walkforward_reliability_notice
             )
-            summary_lines.extend(["", reliability_notice.message])
 
-            self.summary_text.setPlainText("\n".join(summary_lines))
+            self.summary_text.setPlainText(summary_text)
 
         QMessageBox.information(self, "完成", "Walk-forward 驗證完成！")
 
@@ -5589,258 +4336,18 @@ class BacktestView(QWidget):
         result_panel = self.__dict__.get("result_panel")
         if result_panel is None or not result_panel.charts_available:
             return
-
-        import numpy as np
-        details = report.details
-
-        # 1. 權益曲線
-        equity_curve = details.get('equity_curve')
-        equity_series = None
-        if equity_curve is not None and isinstance(equity_curve, pd.DataFrame) and len(equity_curve) > 0:
-            if 'equity' in equity_curve.columns:
-                equity_series = equity_curve['equity']
-            elif len(equity_curve.columns) > 0:
-                equity_series = equity_curve.iloc[:, 0]
-
-            # 確保索引是日期類型（使用共用 parse_stock_dates 避免台股 YYYYMMDD 數字日期被誤判為 1970 epoch）
-            if equity_series is not None and len(equity_series) > 0:
-                if not isinstance(equity_series.index, pd.DatetimeIndex):
-                    try:
-                        from app_module.recommendation_portfolio_dates import parse_stock_dates
-                        parsed = parse_stock_dates(equity_series.index)
-                        if parsed.notna().all():
-                            equity_series = equity_series.copy()
-                            equity_series.index = pd.DatetimeIndex(parsed)
-                    except (ValueError, TypeError) as exc:
-                        logger.warning("回測權益曲線日期索引解析失敗：%s", exc)
-
-                # 獲取基準（如果可用）
-                benchmark_series = None
-                benchmark_error = False
-                start_date = details.get('start_date')
-                end_date = details.get('end_date')
-                if start_date and end_date and self.chart_data_service:
-                    try:
-                        benchmark_series = self.chart_data_service.get_benchmark_series(
-                            start_date, end_date
-                        )
-                    except Exception as exc:
-                        benchmark_error = True
-                        logger.warning("回測基準線載入失敗（%s ~ %s）：%s", start_date, end_date, exc)
-
-                # 獲取交易明細（用於顯示買賣點）
-                trade_list = details.get('trade_list')
-
-                result_panel.queue_chart_plot(
-                    "equity_chart",
-                    equity_series,
-                    benchmark_series,
-                    report.annual_return,
-                    trade_list,
-                )
-                code_txt = getattr(report, "stock_code", "") or "單股"
-                src_text = f"目前圖表來源：當次回測結果（{code_txt}）"
-                if benchmark_error:
-                    src_text += "｜⚠ 基準線載入失敗（非無基準資料）"
-                setattr(result_panel, "_pending_chart_source_text", src_text)
-                if hasattr(self, "chart_current_source_label"):
-                    self.chart_current_source_label.setText(src_text)
-        if hasattr(result_panel, "update_summary_equity_preview"):
-            result_panel.update_summary_equity_preview(equity_series)
-        elif hasattr(result_panel, "summary_equity_preview"):
-            result_panel.summary_equity_preview.set_equity_series(equity_series)
-        if hasattr(result_panel, "update_monthly_heatmap"):
-            result_panel.update_monthly_heatmap(equity_series)
-        elif hasattr(result_panel, "monthly_heatmap"):
-            result_panel.monthly_heatmap.set_equity_series(equity_series)
-
-        # 2. 回撤曲線
-        if equity_series is not None and len(equity_series) > 0:
-            try:
-                # 計算回撤
-                cummax = equity_series.cummax()
-                drawdown_series = (equity_series - cummax) / cummax
-
-                # 計算最大回撤資訊
-                max_dd_value = drawdown_series.min()
-                max_dd_date = drawdown_series.idxmin()
-
-                peak_date = None
-                peak_value = None
-                if max_dd_date is not None:
-                    try:
-                        before_dd = equity_series.loc[:max_dd_date]
-                        if len(before_dd) > 0:
-                            peak_date = before_dd.idxmax()
-                            peak_value = equity_series.loc[peak_date] if peak_date else None
-                    except:
-                        pass
-
-                max_dd_info = {
-                    'max_drawdown': max_dd_value,
-                    'max_drawdown_date': max_dd_date,
-                    'peak_date': peak_date,
-                    'peak_value': peak_value
-                }
-
-                result_panel.queue_chart_plot(
-                    "drawdown_chart", drawdown_series, max_dd_info
-                )
-            except Exception as e:
-                logger.info("[BacktestView] 繪製回撤曲線失敗: {e}")
-                import traceback
-                traceback.print_exc()
-
-        # 3. 交易報酬分佈
-        trade_list = details.get('trade_list')
-        if trade_list is not None and isinstance(trade_list, pd.DataFrame) and len(trade_list) > 0:
-            try:
-                # 提取報酬率
-                returns = None
-                if '報酬率%' in trade_list.columns:
-                    returns = trade_list['報酬率%'].values
-                elif 'return_pct' in trade_list.columns:
-                    returns = trade_list['return_pct'].values * 100
-
-                if returns is not None and len(returns) > 0:
-                    # 移除 NaN 和無效值
-                    returns = returns[~np.isnan(returns)]
-                    returns = returns[np.isfinite(returns)]
-
-                    if len(returns) > 0:
-                        # 圖表邊界統計；少於 20 筆不提供不穩定的 95% VaR。
-                        stats = {
-                            'mean': float(np.mean(returns)),
-                            'median': float(np.median(returns)),
-                            'std': float(np.std(returns)) if len(returns) > 1 else 0.0,
-                            'var_95': (
-                                float(np.percentile(returns, 5))
-                                if len(returns) >= 20
-                                else None
-                            ),
-                        }
-                        result_panel.queue_chart_plot("return_hist", returns, stats)
-            except Exception as e:
-                logger.info("[BacktestView] 繪製報酬分佈失敗: {e}")
-                import traceback
-                traceback.print_exc()
-
-        # 4. 持有天數分佈
-        if trade_list is not None and isinstance(trade_list, pd.DataFrame) and len(trade_list) > 0:
-            try:
-                holding_days = None
-                if '持有天數' in trade_list.columns:
-                    holding_days = trade_list['持有天數'].values
-                elif 'holding_days' in trade_list.columns:
-                    holding_days = trade_list['holding_days'].values
-
-                if holding_days is not None and len(holding_days) > 0:
-                    # 移除 NaN 和無效值
-                    holding_days = holding_days[~np.isnan(holding_days)]
-                    holding_days = holding_days[np.isfinite(holding_days)]
-                    # 轉換為整數
-                    holding_days = holding_days.astype(int)
-
-                    if len(holding_days) > 0:
-                        result_panel.queue_chart_plot("holding_hist", holding_days)
-            except Exception as e:
-                logger.info("[BacktestView] 繪製持有天數分佈失敗: {e}")
-                import traceback
-                traceback.print_exc()
+        plot_report_charts(
+            report, result_panel, self.chart_data_service,
+            getattr(self, "chart_current_source_label", None), logger,
+        )
 
     def _update_all_charts(self, run_id: str):
         """更新所有圖表（從已保存的 run）"""
         if not self.chart_data_service:
             return
-
-        result_panel = self.__dict__.get("result_panel")
-        if result_panel is not None:
-            result_panel.ensure_chart_widgets()
-            # 切換保存 run 時，舊的延遲繪圖也屬於上一個來源。
-            result_panel.invalidate_current_chart_result("正在載入所選保存 run 的圖表。")
-
-        # 每次都繪製四張圖。缺少 B 的資料時傳空容器，讓 widget 清掉 A 的曲線，
-        # 再用各自的狀態標籤說明缺件，不把缺值轉成零。
-        empty_series = pd.Series(dtype=float)
-        chart_messages = {
-            "equity_chart": "此保存 run 沒有可用的權益曲線資料。",
-            "drawdown_chart": "此保存 run 沒有可用的回撤曲線資料。",
-            "return_hist": "此保存 run 沒有可用的交易報酬資料。",
-            "holding_hist": "此保存 run 沒有可用的持有天數資料。",
-        }
-
-        def render_chart(name: str, data_available: bool, message: str, *args) -> None:
-            if result_panel is not None:
-                if data_available:
-                    result_panel.queue_chart_plot(name, *args)
-                else:
-                    # 清空隱藏 widget 中的舊 payload，狀態標籤留在前景。
-                    getattr(self, name).plot(*args)
-                    error_label = result_panel._chart_error_labels.get(name)
-                    if error_label is not None:
-                        error_label.setText(message)
-                        error_label.setVisible(True)
-            else:
-                getattr(self, name).plot(*args)
-
-        # 1. 權益曲線
-        equity_series = self.chart_data_service.get_equity_series(run_id)
-        equity_available = equity_series is not None and len(equity_series) > 0
-        if equity_available:
-            # 計算 CAGR（用於顯示）
-            run = self.run_repository.load_run(run_id)
-            cagr = run.annual_return if run else None
-
-            # 獲取基準（如果可用）
-            benchmark_series = None
-            if run:
-                benchmark_series = self.chart_data_service.get_benchmark_series(
-                    run.start_date, run.end_date
-                )
-
-            # 獲取交易明細（用於顯示買賣點）
-            trade_list = self.chart_data_service.get_trade_list(run_id)
-
-            equity_args = (equity_series, benchmark_series, cagr, trade_list)
-        else:
-            equity_args = (empty_series, None, None, None)
-        render_chart("equity_chart", equity_available, chart_messages["equity_chart"], *equity_args)
-
-        # 2. 回撤曲線
-        drawdown_series = self.chart_data_service.get_drawdown_series(run_id)
-        drawdown_available = drawdown_series is not None and len(drawdown_series) > 0
-        max_dd_info = (
-            self.chart_data_service.get_max_drawdown_info(run_id)
-            if drawdown_available else None
-        )
-        render_chart(
-            "drawdown_chart",
-            drawdown_available,
-            chart_messages["drawdown_chart"],
-            drawdown_series if drawdown_available else empty_series,
-            max_dd_info,
-        )
-
-        # 3. 交易報酬分佈
-        returns = self.chart_data_service.get_trade_returns(run_id)
-        returns_available = returns is not None and len(returns) > 0
-        stats = self.chart_data_service.get_trade_statistics(run_id) if returns_available else None
-        render_chart(
-            "return_hist",
-            returns_available,
-            chart_messages["return_hist"],
-            returns if returns_available else [],
-            stats,
-        )
-
-        # 4. 持有天數分佈
-        holding_days = self.chart_data_service.get_holding_days(run_id)
-        holding_days_available = holding_days is not None and len(holding_days) > 0
-        render_chart(
-            "holding_hist",
-            holding_days_available,
-            chart_messages["holding_hist"],
-            holding_days if holding_days_available else [],
+        update_saved_charts(
+            run_id, self.chart_data_service, self.run_repository,
+            self.__dict__.get("result_panel"), lambda name: getattr(self, name),
         )
 
     def _clear_saved_charts(self, message: str) -> None:
@@ -6099,55 +4606,7 @@ class BacktestView(QWidget):
         if not hasattr(self, 'batch_stats_text'):
             return
 
-        stats = batch_result.overall_stats
-
-        total_stocks = int(stats.get('total_stocks', 0) or 0)
-        successful_stocks = int(stats.get('successful_stocks', 0) or 0)
-        failed_stocks = int(
-            stats.get('failed_stocks', max(total_stocks - successful_stocks, 0)) or 0
-        )
-        no_trade_stocks = int(stats.get('no_trade_stocks', 0) or 0)
-        profitable_stocks = int(stats.get('profitable_stocks', 0) or 0)
-        coverage = float(stats.get('coverage_bp', 0) or 0) / 10000.0
-        if not coverage and total_stocks:
-            coverage = successful_stocks / total_stocks
-        profitable_rate = float(stats.get('profitable_rate_bp', 0) or 0) / 10000.0
-        if not profitable_rate and successful_stocks:
-            profitable_rate = profitable_stocks / successful_stocks
-        stock_results = getattr(batch_result, "stock_results", None) or []
-        cagr_sample_count = int(
-            stats.get(
-                'cagr_sample_count',
-                sum(1 for result in stock_results if result.success and result.cagr is not None),
-            )
-            or 0
-        )
-        mdd_sample_count = int(
-            stats.get(
-                'mdd_sample_count',
-                sum(1 for result in stock_results if result.success and result.mdd is not None),
-            )
-            or 0
-        )
-        cagr_median_text = (
-            f"{stats.get('cagr_median', 0) * 100:.2f}%"
-            if cagr_sample_count > 0 else "未知"
-        )
-        mdd_median_text = (
-            f"{stats.get('mdd_median', 0) * 100:.2f}%"
-            if mdd_sample_count > 0 else "未知"
-        )
-        stats_lines = [
-            f"總標的數: {total_stocks} 檔",
-            f"有效回測: {successful_stocks} 檔",
-            f"Coverage（有效回測 / 總標的）: {coverage * 100:.1f}%",
-            f"失敗／無交易: {failed_stocks} 檔（其中無交易 {no_trade_stocks} 檔）",
-            f"獲利標的 / 有效回測: {profitable_stocks} / {successful_stocks}（{profitable_rate * 100:.1f}%；不是交易筆勝率）",
-            f"CAGR 中位數（有效且有 CAGR，n={cagr_sample_count}）: {cagr_median_text}",
-            f"MDD 中位數（有效且有 MDD，n={mdd_sample_count}）: {mdd_median_text}",
-        ]
-
-        self.batch_stats_text.setPlainText("\n".join(stats_lines))
+        self.batch_stats_text.setPlainText(format_batch_stats(batch_result))
 
     def _on_batch_sort_changed(self, sort_text: str):
         """批次排序方式改變"""
@@ -6196,50 +4655,18 @@ class BacktestView(QWidget):
         if not self.run_repository:
             return
 
+        self._invalidate_registry_portfolio_read()
         # 載入 run 數據
         run_data = self.run_repository.load_run_data(run_id)
         if not run_data:
             QMessageBox.warning(self, "錯誤", "載入失敗")
             return
 
-        self.current_run_id = run_id
-        self.current_run_params = {
-            "stock_code": run_data.get("stock_code", ""),
-            "start_date": run_data.get("start_date", ""),
-            "end_date": run_data.get("end_date", ""),
-            "strategy_id": run_data.get("strategy_id", ""),
-            "strategy_params": run_data.get("strategy_params", {}),
-            "capital": run_data.get("capital"),
-            "fee_bps": run_data.get("fee_bps"),
-            "slippage_bps": run_data.get("slippage_bps"),
-            "stop_loss_pct": run_data.get("stop_loss_pct"),
-            "take_profit_pct": run_data.get("take_profit_pct"),
-            "run_name": run_data.get("run_name", ""),
-        }
-        self.current_report = None
-        self._set_single_backtest_save_state(
-            enabled=False,
-            status=f"已開啟歷史 run：{run_id}；此頁只讀。",
-            tooltip="歷史結果不可再次保存；請執行新的回測。",
-        )
-        result_panel = self.__dict__.get("result_panel")
-        if result_panel is not None and hasattr(result_panel, "update_analyst_diagnostics"):
-            # Legacy payload 只讀；缺欄位由 builder 顯示 unknown，不回抓或重算。
-            result_panel.update_analyst_diagnostics(build_backtest_analyst_diagnostics(run_data=run_data))
+        result_panel = self._set_saved_run_context(run_id, run_data)
 
         self.summary_text.setPlainText(format_saved_backtest_summary(run_data))
 
-        # 顯示交易明細
-        if 'trade_list' in run_data and isinstance(run_data['trade_list'], pd.DataFrame):
-            trade_list = run_data['trade_list']
-            if len(trade_list) > 0:
-                self.trades_model = PandasTableModel(_trade_display_frame(trade_list), sort_key=research_sort_key)
-                self.result_panel.set_trades_table_model(self.trades_model)
-                self.trades_table.resizeColumnsToContents()
-            else:
-                self.result_panel.set_trades_table_model(None)
-        else:
-            self.result_panel.set_trades_table_model(None)
+        self._show_trade_details(run_data)
 
         # 更新圖表並切換到實驗摘要 Tab
         if hasattr(self, 'chart_run_combo') and self.chart_data_service:
@@ -6265,95 +4692,13 @@ class BacktestView(QWidget):
 
         df = self.trades_model.getDataFrame()
         row = index.row()
-        row_data = df.iloc[row].to_dict()
 
-        # 欄位提取
-        stock_code = ""
-        for col in ['stock_code', '證券代號', '代號', '股號']:
-            if col in df.columns:
-                stock_code = str(df.iloc[row].get(col, ''))
-                break
-        if not stock_code and getattr(self, "current_run_params", None):
-            stock_code = str(self.current_run_params.get("stock_code", "")).strip()
-        if not stock_code and hasattr(self, 'stock_code_input'):
-            stock_code = self.stock_code_input.text().strip()
-
-        stock_name = ""
-        for col in ['stock_name', '證券名稱', '名稱', '股名']:
-            if col in df.columns:
-                stock_name = str(df.iloc[row].get(col, ''))
-                break
-        if not stock_name:
-            stock_name = stock_code
-
-        side = "buy"
-        for col in ['side', '買賣', '交易別']:
-            if col in df.columns:
-                val = str(df.iloc[row].get(col, '')).lower()
-                if 'sell' in val or '賣' in val:
-                    side = "sell"
-                break
-
-        unparsed_fields: list[str] = []
-        price = 0.0
-        price_found = False
-        for col in ['price', '價格', '單價', '成交價', '進場價格']:
-            if col in df.columns:
-                raw_price = df.iloc[row].get(col)
-                if raw_price not in (None, "") and not pd.isna(raw_price):
-                    try:
-                        price = float(raw_price)
-                        price_found = True
-                        break
-                    except (TypeError, ValueError):
-                        pass
-        if not price_found:
-            unparsed_fields.append("價格")
-
-        qty = 0.0
-        qty_found = False
-        for col in ['quantity', 'qty', '數量', '交易股數', '股數']:
-            if col in df.columns:
-                raw_qty = df.iloc[row].get(col)
-                if raw_qty not in (None, "") and not pd.isna(raw_qty):
-                    try:
-                        qty = float(raw_qty)
-                        qty_found = True
-                        break
-                    except (TypeError, ValueError):
-                        pass
-        if not qty_found:
-            unparsed_fields.append("股數")
-
-        trade_date = taipei_today_str()
-        date_found = False
-        for col in ['date', '日期', '交易日期', '進場日期']:
-            if col in df.columns:
-                val = str(df.iloc[row].get(col, '') or '').strip()
-                if len(val) >= 10:
-                    trade_date = val[:10]
-                    date_found = True
-                    break
-        if not date_found:
-            unparsed_fields.append("交易日期")
-
-        for key, value in [
-            ("證券代號", stock_code),
-            ("證券名稱", stock_name),
-            ("買賣", "賣出" if side == "sell" else "買入"),
-            ("交易日期", trade_date),
-            ("價格", price),
-            ("交易股數", qty),
-        ]:
-            if value not in ("", None) and (key not in row_data or row_data.get(key) in ("", None)):
-                row_data[key] = value
-
-        # 檢查是否為強制平倉
-        is_forced_liquidation = False
-        for val in row_data.values():
-            if isinstance(val, str) and "強制平倉" in val:
-                is_forced_liquidation = True
-                break
+        (row_data, stock_code, stock_name, side, price, qty, trade_date,
+         unparsed_fields, is_forced_liquidation) = project_trade_row(
+            df, row, getattr(self, "current_run_params", None),
+            lambda: self.stock_code_input.text().strip() if hasattr(self, "stock_code_input") else "",
+            taipei_today_str,
+        )
 
         menu = QMenu(self)
         action_add_portfolio = menu.addAction("記錄到持倉管理（保留回測來源）...")
@@ -6379,33 +4724,11 @@ class BacktestView(QWidget):
             if hasattr(main_window, 'portfolio_service'):
                 from ui_qt.views.portfolio_view import AddTradeDialog
                 dialog = AddTradeDialog(None, self)
-                dialog.code_input.setText(stock_code)
-                dialog.name_input.setText(stock_name)
-                dialog.price_input.setValue(price)
-                dialog.qty_input.setValue(qty)
-
-                qdate = QDate.fromString(trade_date, "yyyy-MM-dd")
-                if qdate.isValid():
-                    dialog.date_input.setDate(qdate)
-                elif "交易日期" not in unparsed_fields:
-                    unparsed_fields.append("交易日期")
-
-                note_prefix = "來自回測 (強制平倉)" if is_forced_liquidation else "來自回測"
-                if unparsed_fields:
-                    note_prefix += f"\n⚠ 以下欄位未能自回測明細自動帶入，請手動核對並補填：{'、'.join(unparsed_fields)}"
-                dialog.notes_input.setPlainText(note_prefix)
-
-                if side == "sell":
-                    dialog.side_combo.setCurrentIndex(1)
-                else:
-                    dialog.side_combo.setCurrentIndex(0)
-
-                selected_strategy_id = self.strategy_combo.currentData()
-                if selected_strategy_id:
-                    for idx in range(dialog.strategy_combo.count()):
-                        if dialog.strategy_combo.itemData(idx) == selected_strategy_id:
-                            dialog.strategy_combo.setCurrentIndex(idx)
-                            break
+                selected_strategy_id = prefill_backtest_trade_dialog(
+                    dialog, stock_code, stock_name, price, qty, trade_date,
+                    unparsed_fields, is_forced_liquidation, side,
+                    lambda: self.strategy_combo.currentData(),
+                )
 
                 if dialog.exec() == QDialog.DialogCode.Accepted:
                     data = dialog.get_trade_data()
@@ -6413,39 +4736,13 @@ class BacktestView(QWidget):
                         QMessageBox.warning(self, "錯誤", "交易股票代號已被修改，無法保留原回測來源追溯資訊")
                         return
 
-                    run_id = getattr(self, "current_run_id", "") or "unsaved_backtest_run"
-                    run_name = ""
-                    strategy_id = ""
-                    if getattr(self, "current_run_params", None):
-                        run_stock = self.current_run_params.get("stock_code", "")
-                        strategy_id = str(self.current_run_params.get("strategy_id", ""))
-                        run_name = str(self.current_run_params.get("run_name", "")).strip()
-                        if not run_name:
-                            run_name = f"{run_stock} {strategy_id}".strip()
-                    validation_status = ""
-                    if getattr(self, "current_report", None) and getattr(self.current_report, "validation_status", None):
-                        validation_status = str(self.current_report.validation_status.value)
-
-                    promoted_version_id = None
-                    if run_id and run_id != "unsaved_backtest_run" and self.run_repository:
-                        try:
-                            run_obj = self.run_repository.get_run(run_id)
-                            if run_obj:
-                                promoted_version_id = run_obj.promoted_version_id
-                        except Exception as e:
-                            logger.warning("查詢回測已升級版本 ID 失敗: %s", e)
-
-                    source = build_backtest_trade_source(
-                        run_id=run_id,
-                        run_name=run_name,
-                        strategy_id=strategy_id or str(selected_strategy_id or ""),
-                        validation_status=validation_status,
-                        trade_row=row_data,
-                        promoted_version_id=promoted_version_id,
+                    source, source_summary = build_trade_record_source(
+                        getattr(self, "current_run_id", ""),
+                        getattr(self, "current_run_params", None),
+                        getattr(self, "current_report", None), self.run_repository,
+                        selected_strategy_id, row_data, is_forced_liquidation,
+                        build_backtest_trade_source, logger,
                     )
-                    source_summary = dict(source.source_summary or {})
-                    if is_forced_liquidation:
-                        source_summary["exit_reason"] = "強制平倉"
 
                     try:
                         main_window.portfolio_service.record_trade(
@@ -6475,207 +4772,13 @@ class BacktestView(QWidget):
                 QMessageBox.warning(self, "錯誤", "持倉服務未能在主窗口初始化")
 
     def _build_single_backtest_export_payload(self):
-        from app_module.report_export_dtos import ReportMetadata, SingleBacktestExportPayload
-        import pandas as pd
-        from datetime import datetime
-
-        details = {}
-        if self.current_report and hasattr(self.current_report, "details"):
-            details = self.current_report.details or {}
-
-        data_version = details.get("data_version", "")
-        strategy_version = details.get("strategy_version", "")
-        regime = details.get("regime", "")
-        benchmark = details.get("benchmark", "")
-
-        execution_assumption = details.get("execution_price", "")
-        if not execution_assumption and self.current_run_params:
-            execution_assumption = self.current_run_params.get("execution_price", "")
-
-        metadata = ReportMetadata(
-            report_type="single_backtest",
-            generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            data_as_of_date=details.get("data_as_of_date", ""),
-            data_version=data_version,
-            strategy_id=self.current_run_params.get("strategy_id", "") if self.current_run_params else "",
-            strategy_version=strategy_version,
-            regime=regime,
-            benchmark=benchmark,
-            execution_assumption=execution_assumption,
-        )
-
-        run_params = dict(self.current_run_params or {})
-        metrics = {}
-        if self.current_report:
-            metrics = {
-                "總報酬率": getattr(self.current_report, "total_return", 0.0),
-                "年化報酬率": getattr(self.current_report, "annual_return", None),
-                "最大回撤": getattr(self.current_report, "max_drawdown", 0.0),
-                "交易次數": getattr(self.current_report, "total_trades", 0),
-                "勝率": getattr(self.current_report, "win_rate", 0.0),
-                "Sharpe": getattr(self.current_report, "sharpe_ratio", 0.0),
-                "Sortino": getattr(self.current_report, "sortino_ratio", None),
-            }
-
-        validation_status = "N/A"
-        validation_messages = []
-        if self.current_report and getattr(self.current_report, "validation_status", None):
-            validation_status = self.current_report.validation_status.value
-            validation_messages = getattr(self.current_report, "validation_messages", [])
-
-        validation = {
-            "驗證狀態": validation_status,
-            "驗證訊息": "\n".join(validation_messages) if validation_messages else "無警報",
-        }
-
-        trades = pd.DataFrame()
-        if self.current_report and "trade_list" in details and isinstance(details["trade_list"], pd.DataFrame):
-            trades = details["trade_list"]
-
-        equity_curve = pd.DataFrame()
-        if self.current_report and "equity_curve" in details and isinstance(details["equity_curve"], pd.DataFrame):
-            equity_curve = details["equity_curve"]
-
-        return SingleBacktestExportPayload(
-            metadata=metadata,
-            run_params=run_params,
-            metrics=metrics,
-            validation=validation,
-            trades=trades,
-            equity_curve=equity_curve,
-        )
+        return build_single_backtest_export_payload(self.current_report, self.current_run_params)
 
     def _build_batch_export_payload(self):
-        from app_module.report_export_dtos import ReportMetadata, BatchBacktestExportPayload
-        import pandas as pd
-        from datetime import datetime
-
-        details = {}
-        if self.current_batch_result and hasattr(self.current_batch_result, "details"):
-            details = self.current_batch_result.details or {}
-
-        data_version = details.get("data_version", "")
-        strategy_version = details.get("strategy_version", "")
-        regime = details.get("regime", "")
-        benchmark = details.get("benchmark", "")
-
-        execution_assumption = details.get("execution_price", "")
-        if not execution_assumption and self.current_run_params:
-            execution_assumption = self.current_run_params.get("execution_price", "")
-
-        metadata = ReportMetadata(
-            report_type="batch_backtest",
-            generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            data_as_of_date=details.get("data_as_of_date", ""),
-            data_version=data_version,
-            strategy_id=self.current_run_params.get("strategy_id", "") if self.current_run_params else "",
-            strategy_version=strategy_version,
-            regime=regime,
-            benchmark=benchmark,
-            execution_assumption=execution_assumption,
-        )
-
-        leaderboard = pd.DataFrame()
-        if self.current_batch_result:
-            leaderboard = self.batch_backtest_service.create_leaderboard_dataframe(
-                self.current_batch_result,
-                sort_by="cagr_mdd",
-            )
-
-        overall_stats = {}
-        if self.current_batch_result:
-            if hasattr(self.current_batch_result, "overall_stats"):
-                overall_stats = dict(self.current_batch_result.overall_stats or {})
-
-        return BatchBacktestExportPayload(
-            metadata=metadata,
-            leaderboard=leaderboard,
-            overall_stats=overall_stats,
-        )
+        return build_batch_export_payload(self.current_batch_result, self.current_run_params, getattr(self, "batch_backtest_service", None))
 
     def _build_recommendation_replay_export_payload(self):
-        from app_module.report_export_dtos import ReportMetadata, RecommendationReplayExportPayload
-        import pandas as pd
-        from datetime import datetime
-
-        result = self.current_recommendation_portfolio_result
-        config = getattr(self, "current_recommendation_portfolio_config", {}) or {}
-
-        details = {}
-        if result and hasattr(result, "details"):
-            details = result.details or {}
-
-        strategy_config = config.get("strategy_config", {})
-        data_version = details.get("data_version") or config.get("data_version", "")
-        strategy_version = (
-            details.get("strategy_version")
-            or config.get("strategy_version")
-            or strategy_config.get("strategy_version", "")
-        )
-        regime = details.get("regime") or config.get("regime", "")
-        benchmark = details.get("benchmark") or config.get("benchmark", "")
-        execution_assumption = (
-            details.get("execution_price")
-            or config.get("execution_price", "")
-        )
-
-        metadata = ReportMetadata(
-            report_type="recommendation_replay",
-            generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            data_as_of_date=(
-                details.get("data_as_of_date")
-                or config.get("data_as_of_date", "")
-            ),
-            data_version=data_version,
-            strategy_id=strategy_config.get("strategy_id", ""),
-            strategy_version=strategy_version,
-            regime=regime,
-            benchmark=benchmark,
-            execution_assumption=execution_assumption,
-        )
-
-        run_snapshot = dict(
-            getattr(self, "current_recommendation_portfolio_run_params", {}) or {}
-        )
-        run_params = {
-            "初始資金": run_snapshot.get("initial_capital"),
-            "單股最大持倉上限": run_snapshot.get("max_stocks"),
-            "每期選股數": run_snapshot.get("top_n"),
-            "調倉頻率": run_snapshot.get("rebalance_frequency"),
-            "配置權重模式": run_snapshot.get("allocation_method"),
-            "持有天數": run_snapshot.get("holding_days"),
-            "開始日期": run_snapshot.get("start_date"),
-            "結束日期": run_snapshot.get("end_date"),
-        }
-
-        summary = {}
-        period_holdings = pd.DataFrame()
-        stock_contribution = pd.DataFrame()
-        trades = pd.DataFrame()
-        equity_curve = pd.DataFrame()
-        diagnostics = []
-        improvement_hints = []
-
-        if result:
-            summary = dict(result.summary or {})
-            period_holdings = result.period_holdings_dataframe()
-            stock_contribution = result.stock_contribution_dataframe()
-            trades = result.trades
-            equity_curve = result.equity_curve
-            diagnostics = getattr(result, "diagnostics", [])
-            improvement_hints = getattr(result, "improvement_hints", [])
-
-        return RecommendationReplayExportPayload(
-            metadata=metadata,
-            run_params=run_params,
-            summary=summary,
-            period_holdings=period_holdings,
-            stock_contribution=stock_contribution,
-            trades=trades,
-            equity_curve=equity_curve,
-            diagnostics=diagnostics,
-            improvement_hints=improvement_hints,
-        )
+        return build_recommendation_replay_export_payload(self.current_recommendation_portfolio_result, getattr(self, "current_recommendation_portfolio_config", {}), getattr(self, "current_recommendation_portfolio_run_params", {}))
 
     def _start_excel_export(self, target_path, export_callable, payload, button, default_btn_text):
         button.setEnabled(False)
@@ -6820,10 +4923,12 @@ class BacktestView(QWidget):
     def request_cooperative_shutdown(self) -> bool:
         self._portfolio_history_shutdown = True
         self._portfolio_history_generation += 1
+        self._registry_portfolio_open_request_id += 1
         workers = [
             self.worker,
             self._portfolio_history_worker,
             *self._portfolio_history_workers,
+            *self._registry_portfolio_workers,
             *self._report_export_workers,
         ]
         result_panel = getattr(self, "result_panel", None)

@@ -46,6 +46,25 @@ from zoneinfo import ZoneInfo
 logger = logging.getLogger(__name__)
 from typing import Any, Callable, List, Dict, Optional, Protocol, cast
 
+from ui_qt.views.watchlist.candidate_filter import apply_candidate_row_filters
+from ui_qt.views.watchlist.column_sizing import fit_watchlist_columns
+from ui_qt.views.watchlist.candidate_index import build_candidate_row_index
+from ui_qt.views.watchlist.page_header import build_watchlist_header
+from ui_qt.views.watchlist.review_distribution import build_review_distribution
+from ui_qt.views.watchlist.bookmark_controls import build_bookmark_controls
+from ui_qt.views.watchlist.add_stock_dialog import build_add_stock_dialog
+from ui_qt.views.watchlist.source_choice import format_saved_source_labels, validate_selected_source
+from ui_qt.views.watchlist.observation_controls import build_observation_controls
+from ui_qt.views.watchlist.group_sidebar import build_group_sidebar
+from ui_qt.views.watchlist.saved_universe_panel import build_saved_universe_panel
+from ui_qt.views.watchlist.candidate_controls import build_candidate_controls
+from ui_qt.views.watchlist.research_summary import build_research_summary
+from ui_qt.views.watchlist.candidate_table import build_candidate_table
+from ui_qt.views.watchlist.next_actions import build_next_actions
+from ui_qt.views.watchlist.candidate_intro import build_candidate_intro
+from ui_qt.views.watchlist.status_row import build_candidate_status_row
+from ui_qt.views.watchlist.responsive_layout import apply_watchlist_layout
+from ui_qt.views.watchlist.preview_card import build_selected_stock_preview_card
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.views.watchlist_shutdown import finish_watchlist_shutdown
 from app_module.watchlist_service import WatchlistService, WatchlistStorageStatus
@@ -283,75 +302,17 @@ class WatchlistView(QWidget):
         self.page_scroll = create_scroll_area(content, object_name="watchlistPageScroll")
         outer_layout.addWidget(self.page_scroll)
         
-        # 標題列與說明抽屜
-        title_layout = QHBoxLayout()
-        title_layout.setSpacing(8)
-        title = QLabel("自選與名單")
-        self.page_title = title
-        title.setProperty("role", "page-title")
-        title_font = QFont()
-        title_font.setPointSize(19)
-        title_font.setBold(True)
-        title.setFont(title_font)
-        title.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; padding-bottom: 4px; "
-            f"border-bottom: 2px solid {MIDNIGHT_ANALYST.accent};"
+        header, drawer_layout = build_watchlist_header(
+            self, main_layout, self._toggle_page_details_drawer,
+            self._upgrade_watchlist_storage, format_research_workflow_path,
         )
-        title_layout.addWidget(title)
-        title_layout.addStretch()
-        self.page_details_toggle_btn = QToolButton()
-        self.page_details_toggle_btn.setObjectName("watchlistPageDetailsToggle")
-        self.page_details_toggle_btn.setText("使用說明與路徑")
-        self.page_details_toggle_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.page_details_toggle_btn.setArrowType(Qt.RightArrow)
-        self.page_details_toggle_btn.setProperty("variant", "ghost")
-        self.page_details_toggle_btn.setCheckable(True)
-        self.page_details_toggle_btn.setChecked(False)
-        self.page_details_toggle_btn.toggled.connect(self._toggle_page_details_drawer)
-        self.page_details_toggle_btn.hide()
-        title_layout.addWidget(self.page_details_toggle_btn)
-        info_btn = InfoButton("watchlist", self)
-        title_layout.addWidget(info_btn)
-        main_layout.addLayout(title_layout)
+        self._storage_status_layout = header._storage_status_layout
+        self.page_details_drawer = header.page_details_drawer
+        self.page_details_toggle_btn = header.page_details_toggle_btn
+        self.page_title = header.page_title
+        self.storage_status_label = header.storage_status_label
+        self.upgrade_storage_btn = header.upgrade_storage_btn
 
-        self.page_details_drawer = QFrame()
-        self.page_details_drawer.setObjectName("watchlistPageDetailsDrawer")
-        self.page_details_drawer.setStyleSheet(
-            f"QFrame#watchlistPageDetailsDrawer {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; }}"
-        )
-        drawer_layout = QVBoxLayout(self.page_details_drawer)
-        drawer_layout.setContentsMargins(10, 8, 10, 8)
-        drawer_layout.setSpacing(4)
-        page_hint = QLabel(
-            "研究路徑：" + format_research_workflow_path() +
-            "\n左側整理候選股票；中央檢視單股快速預覽；右側保存可重用的選股清單。"
-        )
-        page_hint.setProperty("role", "muted")
-        page_hint.setObjectName("watchlistPageHint")
-        page_hint.setWordWrap(True)
-        page_hint.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        drawer_layout.addWidget(page_hint)
-        self.page_details_drawer.setVisible(False)
-        main_layout.addWidget(self.page_details_drawer)
-
-        storage_row = self._storage_status_layout = QHBoxLayout()
-        storage_row.setSpacing(8)
-        self.storage_status_label = QLabel("觀察清單儲存狀態：讀取中…")
-        self.storage_status_label.setObjectName("watchlistStorageStatus")
-        self.storage_status_label.setProperty("role", "status")
-        self.storage_status_label.setWordWrap(True)
-        storage_row.addWidget(self.storage_status_label, 1)
-        self.upgrade_storage_btn = QPushButton("升級觀察清單儲存")
-        self.upgrade_storage_btn.setObjectName("watchlistUpgradeStorage")
-        self.upgrade_storage_btn.setProperty("variant", "secondary")
-        self.upgrade_storage_btn.setAccessibleName("升級觀察清單儲存")
-        self.upgrade_storage_btn.setToolTip(
-            "只在你明確按下後，將原 JSON 複製並核對到獨立 SQLite，成功後切換儲存；原 JSON 保留。"
-        )
-        self.upgrade_storage_btn.clicked.connect(self._upgrade_watchlist_storage)
-        storage_row.addWidget(self.upgrade_storage_btn)
-        main_layout.addLayout(storage_row)
         self._refresh_storage_status()
         self._latest_observation_state_short = "尚未選取"
         self._preview_current_row = None
@@ -376,105 +337,29 @@ class WatchlistView(QWidget):
         candidate_layout.setContentsMargins(12, 14, 12, 12)
 
         # 保留可被搜尋與輔助工具辨識的頁內標題；視覺上由外層面板標題統一呈現。
-        work_title = QLabel("觀察候選池")
-        work_title_font = QFont()
-        work_title_font.setPointSize(11)
-        work_title_font.setBold(True)
-        work_title.setFont(work_title_font)
-        self.work_title = work_title
-        candidate_layout.addWidget(work_title)
-
-        candidate_hint = QLabel("選取一檔股票查看摘要；雙擊或按鈕可開啟完整研究報告。")
-        candidate_hint.setProperty("role", "muted")
-        candidate_hint.setObjectName("watchlistCandidateHint")
-        self.candidate_hint = candidate_hint
-        drawer_layout.addWidget(candidate_hint)
-
-        self.source_link_hint = QLabel(
-            "「推薦來源」用來找回當時的推薦理由與後續結果，不是評分或買賣訊號。"
-            "未連結時可選取股票後按「選擇原推薦來源」；來源不一致時請先核對原推薦。"
-        )
-        self.source_link_hint.setWordWrap(True)
-        self.source_link_hint.setProperty("role", "muted")
-        drawer_layout.addWidget(self.source_link_hint)
-
-        self.watchlist_focus_summary = V5ResearchSummary("目前候選池重點")
-        self.watchlist_focus_summary.setAccessibleName("候選池日常摘要")
-        self.watchlist_focus_summary.setToolTip(
-            "先看候選池狀態、來源可追溯性與下一步；完整研究內容由進階入口開啟。"
-        )
-        drawer_layout.addWidget(self.watchlist_focus_summary)
+        intro, work_title_font = build_candidate_intro(candidate_layout, drawer_layout)
+        self.candidate_hint = intro.candidate_hint
+        self.source_link_hint = intro.source_link_hint
+        self.watchlist_focus_summary = intro.watchlist_focus_summary
+        self.work_title = intro.work_title
 
         # 操作區留在候選池內，讓使用者不必在三個區塊間來回尋找。
-        watchlist_ops_group = QGroupBox("候選池操作")
-        watchlist_ops_group.setObjectName("watchlistOpsGroup")
-        watchlist_ops_group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.watchlist_ops_group = watchlist_ops_group
-        watchlist_ops_layout = QHBoxLayout(watchlist_ops_group)
-        self.watchlist_ops_layout = watchlist_ops_layout
-        watchlist_ops_layout.setSpacing(8)
-        watchlist_ops_layout.setContentsMargins(8, 8, 8, 8)
-
-        self.refresh_btn = QPushButton("刷新")
-        self.refresh_btn.setProperty("variant", "secondary")
-        self.refresh_btn.setMinimumHeight(30)
-        self.refresh_btn.clicked.connect(self._load_watchlist)
-        watchlist_ops_layout.addWidget(self.refresh_btn)
-
-        self.add_btn = QPushButton("新增股票")
-        self.add_btn.setProperty("variant", "secondary")
-        self.add_btn.setMinimumHeight(30)
-        self.add_btn.clicked.connect(self._show_add_dialog)
-        watchlist_ops_layout.addWidget(self.add_btn)
-
-        self.remove_btn = QPushButton("移除選中")
-        self.remove_btn.setProperty("variant", "secondary")
-        self.remove_btn.setMinimumHeight(30)
-        self.remove_btn.clicked.connect(self._remove_selected)
-        watchlist_ops_layout.addWidget(self.remove_btn)
-
-        self.clear_btn = QPushButton("清空整份觀察清單")
-        self.clear_btn.setProperty("variant", "danger")
-        self.clear_btn.setMinimumHeight(30)
-        self.clear_btn.clicked.connect(self._clear_watchlist)
-        watchlist_ops_layout.addWidget(self.clear_btn)
-        watchlist_ops_layout.addStretch()
-        candidate_layout.addWidget(watchlist_ops_group)
-
-        candidate_search_layout = self._candidate_search_layout = QHBoxLayout()
-        candidate_search_label = self._candidate_search_label = QLabel("搜尋候選池：")
-        candidate_search_label.setProperty("role", "muted")
-        candidate_search_layout.addWidget(candidate_search_label)
-        self.candidate_search_input = QLineEdit()
-        self.candidate_search_input.setObjectName("watchlistCandidateSearch")
-        self.candidate_search_input.setAccessibleName("候選池目前清單搜尋")
-        self.candidate_search_input.setAccessibleDescription(
-            "只搜尋目前已載入候選列的股票代號與名稱；不重讀或擴大來源。"
+        candidate_controls = build_candidate_controls(
+            candidate_panel, candidate_layout, self._load_watchlist, self._show_add_dialog,
+            self._remove_selected, self._clear_watchlist, self._apply_candidate_search,
         )
-        self.candidate_search_input.setPlaceholderText("股票代號或名稱")
-        self.candidate_search_input.setClearButtonEnabled(True)
-        self.candidate_search_input.textChanged.connect(
-            self._apply_candidate_search
-        )
-        candidate_search_layout.addWidget(self.candidate_search_input, stretch=1)
-        candidate_layout.addLayout(candidate_search_layout)
-        self.candidate_search_summary = QLabel("尚未載入；符合筆數未知。")
-        self.candidate_search_summary.setObjectName("watchlistCandidateSearchSummary")
-        self.candidate_search_summary.setProperty("role", "caption")
-        self.candidate_search_summary.setAccessibleName("候選池搜尋結果")
-        self.candidate_search_summary.setWordWrap(True)
-        self.candidate_counts_label = QLabel("", candidate_panel)
-        self.candidate_counts_label.setObjectName("watchlistCandidateCounts")
-        self.candidate_counts_label.setProperty("role", "caption")
-        self.candidate_counts_label.setWordWrap(False)
-        self.candidate_counts_label.hide()
-        self._candidate_counts: tuple[int, int] | None = None
-        candidate_meta_row = QHBoxLayout()
-        candidate_meta_row.setContentsMargins(2, 0, 2, 0)
-        candidate_meta_row.setSpacing(10)
-        candidate_meta_row.addWidget(self.candidate_search_summary, stretch=1)
-        candidate_meta_row.addWidget(self.candidate_counts_label, stretch=0)
-        candidate_layout.addLayout(candidate_meta_row)
+        self._candidate_counts = candidate_controls._candidate_counts
+        self._candidate_search_label = candidate_controls._candidate_search_label
+        self._candidate_search_layout = candidate_controls._candidate_search_layout
+        self.add_btn = candidate_controls.add_btn
+        self.candidate_counts_label = candidate_controls.candidate_counts_label
+        self.candidate_search_input = candidate_controls.candidate_search_input
+        self.candidate_search_summary = candidate_controls.candidate_search_summary
+        self.clear_btn = candidate_controls.clear_btn
+        self.refresh_btn = candidate_controls.refresh_btn
+        self.remove_btn = candidate_controls.remove_btn
+        self.watchlist_ops_group = candidate_controls.watchlist_ops_group
+        self.watchlist_ops_layout = candidate_controls.watchlist_ops_layout
 
         from ui_qt.widgets.portfolio_visual_strip import WatchlistVisualStrip
         self.watchlist_visual_strip = WatchlistVisualStrip(
@@ -483,377 +368,84 @@ class WatchlistView(QWidget):
         candidate_layout.addWidget(self.watchlist_visual_strip)
 
         # 表格是候選池的主內容，讓它取得左側大部分可用高度。
-        self.stocks_table = QTableView()
-        apply_financial_table_style(self.stocks_table)
-        self.stocks_table.setSelectionBehavior(QTableView.SelectRows)
-        self.stocks_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.stocks_table.setSortingEnabled(True)
-        self.stocks_table.setMinimumHeight(90)
-        self.stocks_table.horizontalHeader().setStretchLastSection(True)
-        self.stocks_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.stocks_table.setFocusPolicy(Qt.StrongFocus)
-        self.stocks_table.setTabKeyNavigation(True)
-        self.stocks_table.setAlternatingRowColors(True)
-        self.stocks_table.setAccessibleName("觀察候選池股票表")
-        self.stocks_table.setAccessibleDescription(
-            "唯讀候選池；可用方向鍵選列，選取後查看研究／等待狀態與來源詳情。"
-        )
-        self.stocks_table.verticalHeader().setDefaultSectionSize(28)
-        self.stocks_table.verticalHeader().setMinimumSectionSize(28)
-        ensure_visible_rows(self.stocks_table, 5)
+        self.stocks_table = build_candidate_table(self._show_context_menu)
 
-        # 右鍵選單
-        self.stocks_table.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.stocks_table.customContextMenuRequested.connect(self._show_context_menu)
+        review_distribution = build_review_distribution(
+            lambda state: self._set_candidate_review_filter(state)
+        )
+        self.clear_review_filter_btn = review_distribution.clear_review_filter_btn
+        self.review_distribution_bars = review_distribution.review_distribution_bars
+        self.review_distribution_counts = review_distribution.review_distribution_counts
+        self.review_distribution_filter_hint = review_distribution.review_distribution_filter_hint
+        self.review_distribution_group = review_distribution.review_distribution_group
+        self.review_distribution_rows_layout = review_distribution.review_distribution_rows_layout
+        self.review_distribution_status = review_distribution.review_distribution_status
+        self.review_filter_buttons = review_distribution.review_filter_buttons
+        review_distribution_group = self.review_distribution_group
 
-        review_distribution_group = QGroupBox("個人查看狀態分布（非研究評分）")
-        review_distribution_group.setObjectName("watchlistReviewDistribution")
-        self.review_distribution_group = review_distribution_group
-        review_distribution_group.setToolTip(
-            "依候選列統計私人查看狀態；不代表研究評分或買賣訊號。"
-        )
-        review_distribution_layout = QVBoxLayout(review_distribution_group)
-        review_distribution_layout.setContentsMargins(8, 6, 8, 6)
-        review_distribution_layout.setSpacing(3)
-        self.review_distribution_status = QLabel("尚未載入查看狀態。")
-        self.review_distribution_status.setObjectName("watchlistReviewDistributionStatus")
-        self.review_distribution_status.setProperty("role", "status")
-        self.review_distribution_status.setWordWrap(True)
-        review_distribution_layout.addWidget(self.review_distribution_status)
-        review_filter_hint_row = QHBoxLayout()
-        review_filter_hint_row.setContentsMargins(0, 0, 0, 0)
-        review_filter_hint_row.setSpacing(6)
-        self.review_distribution_filter_hint = QLabel("點選狀態篩選：目前顯示全部")
-        self.review_distribution_filter_hint.setObjectName("watchlistReviewFilterHint")
-        self.review_distribution_filter_hint.setProperty("role", "muted")
-        self.review_distribution_filter_hint.setWordWrap(True)
-        review_filter_hint_row.addWidget(self.review_distribution_filter_hint, 1)
-        self.clear_review_filter_btn = QPushButton("清除篩選")
-        self.clear_review_filter_btn.setObjectName("watchlistClearReviewFilterBtn")
-        self.clear_review_filter_btn.setProperty("variant", "ghost")
-        self.clear_review_filter_btn.setAccessibleName("清除查看狀態篩選")
-        self.clear_review_filter_btn.setEnabled(False)
-        self.clear_review_filter_btn.setVisible(False)
-        self.clear_review_filter_btn.clicked.connect(
-            lambda: self._set_candidate_review_filter("all")
-        )
-        review_filter_hint_row.addWidget(self.clear_review_filter_btn)
-        review_distribution_layout.addLayout(review_filter_hint_row)
-        self.review_distribution_rows_layout = QGridLayout()
-        self.review_distribution_rows_layout.setSpacing(2)
-        self.review_distribution_counts: dict[str, QLabel] = {}
-        self.review_distribution_bars: dict[str, QProgressBar] = {}
-        self.review_filter_buttons: dict[str, QToolButton] = {}
-        review_states = (
-            ("pending", "待查看"),
-            ("confirmed", "已確認查看"),
-            ("deferred", "稍後查看"),
-            ("unknown", "未知／不可核對"),
-        )
-        for index, (state, label_text) in enumerate(review_states):
-            row_layout = QHBoxLayout()
-            label = QToolButton()
-            label.setText(label_text)
-            label.setObjectName(f"watchlistReviewDistributionLabel_{state}")
-            label.setCheckable(True)
-            label.setEnabled(False)
-            label.setCursor(Qt.PointingHandCursor)
-            label.setToolTip(f"點選以篩選「{label_text}」的候選列；再點一次恢復全部。")
-            state_color = {
-                "pending": MIDNIGHT_ANALYST.accent,
-                "confirmed": MIDNIGHT_ANALYST.status_success,
-                "deferred": MIDNIGHT_ANALYST.status_info,
-                "unknown": MIDNIGHT_ANALYST.status_warning,
-            }.get(state, MIDNIGHT_ANALYST.accent)
-            label.setStyleSheet(
-                f"QToolButton {{ border-radius: 4px; padding: 2px 6px; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; }} "
-                f"QToolButton:hover {{ border-color: {state_color}; }} "
-                f"QToolButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; "
-                f"color: {state_color}; border: 1px solid {state_color}; font-weight: 700; }}"
-            )
-            label.clicked.connect(
-                lambda checked, key=state: self._set_candidate_review_filter(key if checked else "all")
-            )
-            self.review_filter_buttons[state] = label
-            row_layout.addWidget(label)
-            count_label = QLabel("—")
-            count_label.setObjectName(f"watchlistReviewDistributionCount_{state}")
-            count_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            row_layout.addWidget(count_label)
-            bar = QProgressBar()
-            bar.setObjectName(f"watchlistReviewDistributionBar_{state}")
-            bar.setAccessibleName(f"{label_text}候選列數")
-            bar.setTextVisible(False)
-            bar.setRange(0, 1)
-            bar.setValue(0)
-            bar.setMaximumHeight(12)
-            bar.setVisible(False)
-            bar.setStyleSheet(
-                f"QProgressBar {{ border: 1px solid {MIDNIGHT_ANALYST.border}; "
-                f"border-radius: 3px; background: {MIDNIGHT_ANALYST.surface_2}; }} "
-                f"QProgressBar::chunk {{ background: {state_color}; border-radius: 2px; }}"
-            )
-            row_layout.addWidget(bar, 1)
-            self.review_distribution_rows_layout.addLayout(
-                row_layout, index // 2, index % 2
-            )
-            self.review_distribution_counts[state] = count_label
-            self.review_distribution_bars[state] = bar
-        review_distribution_layout.addLayout(self.review_distribution_rows_layout)
-        self.stocks_table.setMinimumHeight(210)
-        self.stocks_table.setStyleSheet(
-            f"QTableView {{ background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"alternate-background-color: {MIDNIGHT_ANALYST.surface_2}; "
-            f"color: {MIDNIGHT_ANALYST.text_primary}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; "
-            f"gridline-color: {MIDNIGHT_ANALYST.border_subtle}; "
-            f"selection-background-color: rgba(56, 189, 248, 0.22); "
-            f"selection-color: {MIDNIGHT_ANALYST.text_primary}; }} "
-            f"QHeaderView::section {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-weight: 600; "
-            f"border: none; border-bottom: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"padding: 5px 8px; }}"
-        )
         candidate_layout.addWidget(self.stocks_table, stretch=1)
         candidate_layout.addWidget(review_distribution_group)
         self.stocks_table.doubleClicked.connect(self._open_stock_analysis)
 
         # 研究摘要明確標示，不再讓 QTextEdit 看起來像不明原因的第三個區塊。
-        analysis_group = QGroupBox("個股研究摘要")
-        analysis_group.setObjectName("watchlistResearchSummary")
-        analysis_group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.analysis_group = analysis_group
-        self.analysis_group.setVisible(False)
-        analysis_layout = QVBoxLayout(analysis_group)
-        analysis_layout.setSpacing(6)
-        analysis_layout.setContentsMargins(8, 10, 8, 8)
-        analysis_header_layout = QHBoxLayout()
-        analysis_hint = QLabel("只讀取已保存的推薦證據，不重新計算。")
-        analysis_hint.setProperty("role", "muted")
-        self.analysis_hint = analysis_hint
-        analysis_header_layout.addWidget(analysis_hint)
-        analysis_header_layout.addStretch()
-
-        self.stock_analysis_btn = QPushButton("查看選中個股研究報告")
-        self.stock_analysis_btn.setProperty("variant", "primary")
-        self.stock_analysis_btn.setAccessibleName("查看選中個股研究報告")
-        self.stock_analysis_btn.setToolTip(
-            "選取一檔股票後開啟同一份個股研究報告；也可雙擊或從右鍵選單開啟。"
+        research_summary = build_research_summary(
+            candidate_layout, self._open_stock_analysis, self._open_latest_source_research,
+            self._choose_recommendation_source, self._restore_last_research_bookmark,
         )
-        # 舊的 stockAnalysisRequested signal 保留給獨立嵌入頁與既有測試；
-        # MainWindow 以 stockResearchRequested 作為唯一正式報告入口。
-        self.stock_research_btn = self.stock_analysis_btn
-        self.stock_analysis_btn.setEnabled(False)
-        self.stock_analysis_btn.clicked.connect(self._open_stock_analysis)
-        self.latest_research_btn = QPushButton("以最新來源另開研究")
-        self.latest_research_btn.setProperty("variant", "secondary")
-        self.latest_research_btn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
-        self.latest_research_btn.setAccessibleName("以最新來源另開唯讀研究")
-        self.latest_research_btn.setToolTip(
-            "明確要求以目前最新來源另開唯讀研究；不更改已保存書籤的來源。"
-        )
-        self.latest_research_btn.setEnabled(False)
-        self.latest_research_btn.clicked.connect(self._open_latest_source_research)
-        self.choose_source_btn = QPushButton("選擇原推薦來源")
-        self.choose_source_btn.setProperty("variant", "secondary")
-        self.choose_source_btn.setAccessibleName("選擇原推薦來源")
-        self.choose_source_btn.setToolTip(
-            "legacy 候選沒有 exact result_id 時，明確選取保存結果；不會自動套用最新結果。"
-        )
-        self.choose_source_btn.setVisible(False)
-        self.choose_source_btn.clicked.connect(self._choose_recommendation_source)
-        self.restore_research_bookmark_btn = QPushButton("還原剛移除的研究書籤")
-        self.restore_research_bookmark_btn.setProperty("variant", "ghost")
-        self.restore_research_bookmark_btn.setEnabled(False)
-        self.restore_research_bookmark_btn.setVisible(False)
-        self.restore_research_bookmark_btn.clicked.connect(
-            self._restore_last_research_bookmark
-        )
-        analysis_layout.addLayout(analysis_header_layout)
-
-        self.analysis_context_label = QLabel(
-            "狀態：尚未選取｜決策日：未知｜資料日：未知｜來源：未知"
-        )
-        self.analysis_context_label.setProperty("role", "status")
-        self.analysis_context_label.setWordWrap(True)
-        self.analysis_context_label.setAccessibleName("觀察清單研究狀態")
-        analysis_layout.addWidget(self.analysis_context_label)
-
-        self.analysis_text = QTextEdit()
-        self.analysis_text.setObjectName("watchlistAnalysisText")
-        self.analysis_text.setReadOnly(True)
-        self.analysis_text.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.analysis_text.setMinimumHeight(96)
-        self.analysis_text.setPlaceholderText("選取一檔股票，查看共用呈現契約與已保存的推薦理由。")
-        analysis_layout.addWidget(self.analysis_text)
-        candidate_layout.addWidget(analysis_group)
+        self.analysis_context_label = research_summary.analysis_context_label
+        self.analysis_group = research_summary.analysis_group
+        self.analysis_hint = research_summary.analysis_hint
+        self.analysis_text = research_summary.analysis_text
+        self.choose_source_btn = research_summary.choose_source_btn
+        self.latest_research_btn = research_summary.latest_research_btn
+        self.restore_research_bookmark_btn = research_summary.restore_research_bookmark_btn
+        self.stock_analysis_btn = research_summary.stock_analysis_btn
+        self.stock_research_btn = research_summary.stock_research_btn
 
         # 主要下一步與保存動作集中在候選池底部，並與資料區保持明確界線。
-        next_actions_group = QGroupBox("下一步")
-        next_actions_group.setObjectName("watchlistNextActions")
-        next_actions_group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.next_actions_group = next_actions_group
-        next_actions_layout = QVBoxLayout(next_actions_group)
-        next_actions_layout.setSpacing(4)
-        next_actions_layout.setContentsMargins(8, 8, 8, 8)
-        research_actions_layout = QHBoxLayout()
-        self.research_actions_layout = research_actions_layout
-        research_actions_layout.setSpacing(8)
-        research_actions_layout.addWidget(self.stock_analysis_btn)
-        research_actions_layout.addWidget(self.latest_research_btn)
-        research_actions_layout.addWidget(self.choose_source_btn)
-        research_actions_layout.addWidget(self.restore_research_bookmark_btn)
-        research_actions_layout.addStretch()
-        batch_actions_layout = QHBoxLayout()
-        self.batch_actions_layout = batch_actions_layout
-        batch_actions_layout.setSpacing(8)
+        actions, next_actions_group, next_actions_layout, secondary_actions_layout = build_next_actions(
+            self.stock_analysis_btn, self.latest_research_btn, self.choose_source_btn,
+            self.restore_research_bookmark_btn, self._send_to_research_lab,
+            self._save_watchlist_to_universe, self._toggle_advanced_research,
+        )
+        self.batch_actions_layout = actions.batch_actions_layout
+        self.batch_scope_label = actions.batch_scope_label
+        self.next_actions_group = actions.next_actions_group
+        self.research_actions_layout = actions.research_actions_layout
+        self.save_to_universe_btn = actions.save_to_universe_btn
+        self.secondary_actions_layout = actions.secondary_actions_layout
+        self.send_to_research_lab_btn = actions.send_to_research_lab_btn
+        self.toggle_advanced_research_btn = actions.toggle_advanced_research_btn
 
-        self.send_to_research_lab_btn = QPushButton("整份觀察清單送批次回測")
-        self.send_to_research_lab_btn.setProperty("variant", "secondary")
-        self.send_to_research_lab_btn.setEnabled(False)
-        self.send_to_research_lab_btn.setToolTip("候選池目前沒有股票，加入股票後即可送 Research Lab 批次回測。")
-        self.send_to_research_lab_btn.clicked.connect(self._send_to_research_lab)
-        batch_actions_layout.addWidget(self.send_to_research_lab_btn)
+        bookmark_controls = build_bookmark_controls(
+            self.watchlist_service, next_actions_layout, secondary_actions_layout,
+            self.technicalBookmarkStateReady.emit, self.technicalPriceBookmarkStateReady.emit,
+            create_more_actions_button,
+        )
+        self._personal_h20_bookmark_hint = bookmark_controls._personal_h20_bookmark_hint
+        self._personal_h20_bookmark_layout = bookmark_controls._personal_h20_bookmark_layout
+        self.bookmarks_more_button = bookmark_controls.bookmarks_more_button
+        self.personal_h20_bookmark_group = bookmark_controls.personal_h20_bookmark_group
+        self.price_bookmark_controls = bookmark_controls.price_bookmark_controls
+        self.technical_bookmark_controls = bookmark_controls.technical_bookmark_controls
 
-        self.save_to_universe_btn = QPushButton("整份觀察清單保存為選股清單")
-        self.save_to_universe_btn.setProperty("variant", "secondary")
-        self.save_to_universe_btn.setToolTip("保存整份觀察清單的股票代碼，包括其他分頁及篩選隱藏的列；不保存研究來源。")
-        self.save_to_universe_btn.clicked.connect(self._save_watchlist_to_universe)
-        batch_actions_layout.addWidget(self.save_to_universe_btn)
-        batch_actions_layout.addStretch()
-        self.batch_scope_label = QLabel("處理範圍：尚未載入觀察清單。")
-        self.batch_scope_label.setObjectName("watchlistBatchScopeLabel")
-        self.batch_scope_label.setProperty("role", "muted")
-        self.batch_scope_label.setWordWrap(True)
-        secondary_actions_layout = QHBoxLayout()
-        self.secondary_actions_layout = secondary_actions_layout
-        secondary_actions_layout.setSpacing(8)
-        self.toggle_advanced_research_btn = QPushButton("顯示進階研究")
-        self.toggle_advanced_research_btn.setProperty("variant", "ghost")
-        self.toggle_advanced_research_btn.setAccessibleName("顯示候選池進階研究")
-        self.toggle_advanced_research_btn.setToolTip(
-            "展開已保存分析、完整共用證據與原推薦來源選擇；不會重新評分。"
-        )
-        self.toggle_advanced_research_btn.setCheckable(True)
-        self.toggle_advanced_research_btn.toggled.connect(
-            self._toggle_advanced_research
-        )
-        secondary_actions_layout.addWidget(self.toggle_advanced_research_btn)
-        secondary_actions_layout.addStretch()
-        next_actions_layout.addLayout(research_actions_layout)
-        next_actions_layout.addLayout(batch_actions_layout)
-        next_actions_layout.addWidget(self.batch_scope_label)
-        next_actions_layout.addLayout(secondary_actions_layout)
-
-        technical_bookmark_group = QGroupBox("完整母體技術研究收藏")
-        technical_bookmark_group.setObjectName("watchlistTechnicalUniverseBookmarks")
-        technical_bookmark_layout = QVBoxLayout(technical_bookmark_group)
-        technical_bookmark_layout.setContentsMargins(8, 6, 8, 8)
-        self.technical_bookmark_controls = DailyMarketTechnicalUniverseV4BookmarkControls(
-            self.watchlist_service,
-            parent=technical_bookmark_group,
-        )
-        self.technical_bookmark_controls.stateReady.connect(
-            self.technicalBookmarkStateReady.emit
-        )
-        technical_bookmark_layout.addWidget(self.technical_bookmark_controls)
-        next_actions_layout.addWidget(technical_bookmark_group)
-        price_bookmark_group = QGroupBox("原價格條件研究收藏")
-        price_bookmark_group.setObjectName("watchlistTechnicalPriceBookmarks")
-        price_bookmark_layout = QVBoxLayout(price_bookmark_group)
-        self.price_bookmark_controls = DailyMarketTechnicalPriceBookmarkControlsV1(
-            self.watchlist_service, parent=price_bookmark_group,
-        )
-        self.price_bookmark_controls.stateReady.connect(self.technicalPriceBookmarkStateReady.emit)
-        price_bookmark_layout.addWidget(self.price_bookmark_controls)
-        next_actions_layout.addWidget(price_bookmark_group)
-        self.personal_h20_bookmark_group = QGroupBox("個人 H20 原保存研究收藏")
-        self.personal_h20_bookmark_group.setObjectName("watchlistPersonalH20Bookmarks")
-        self._personal_h20_bookmark_layout = QVBoxLayout(self.personal_h20_bookmark_group)
-        self._personal_h20_bookmark_hint = QLabel("尚未指定個人研究設定。")
-        self._personal_h20_bookmark_hint.setWordWrap(True)
-        self._personal_h20_bookmark_layout.addWidget(self._personal_h20_bookmark_hint)
-        next_actions_layout.addWidget(self.personal_h20_bookmark_group)
-        self.bookmarks_more_button = create_more_actions_button(
-            targets=[
-                technical_bookmark_group,
-                price_bookmark_group,
-                self.personal_h20_bookmark_group,
-            ],
-            expanded=False,
-            tooltip_collapsed="展開技術、價格與個人 H20 研究收藏",
-            tooltip_expanded="收合技術、價格與個人 H20 研究收藏",
-            accessible_name="研究收藏更多區塊",
-        )
-        self.bookmarks_more_button.setObjectName("watchlistBookmarksMore")
-        secondary_actions_layout.insertWidget(
-            secondary_actions_layout.count() - 1,
-            self.bookmarks_more_button,
-        )
         candidate_layout.addWidget(next_actions_group)
 
-        observation_group = QGroupBox("收藏理由與查看狀態")
-        observation_layout = QVBoxLayout(observation_group)
-        self.observation_reason_label = QLabel("收藏理由：尚未選取")
-        self.observation_reason_label.setTextFormat(Qt.PlainText)
-        self.observation_reason_label.setWordWrap(True)
-        self.observation_change_label = QLabel("較前變化：未知；沒有同源比較資料。")
-        self.observation_change_label.setTextFormat(Qt.PlainText)
-        self.observation_change_label.setWordWrap(True)
-        self.observation_state_label = QLabel("查看狀態：尚未選取；私人理由與狀態不改研究證據。")
-        self.observation_state_label.setWordWrap(True)
-        observation_layout.addWidget(self.observation_reason_label)
-        observation_layout.addWidget(self.observation_change_label)
-        observation_layout.addWidget(self.observation_state_label)
-        observation_actions = QGridLayout()
-        self.pending_observation_button = QPushButton("待查看")
-        self.pending_observation_button.setObjectName("watchlistPendingObservationButton")
-        self.confirm_observation_button = QPushButton("已確認查看")
-        self.later_observation_button = QPushButton("稍後查看")
-        self.edit_observation_reason_button = QPushButton("編輯收藏理由")
-        state_btn_colors = {
-            self.pending_observation_button: MIDNIGHT_ANALYST.accent,
-            self.confirm_observation_button: MIDNIGHT_ANALYST.status_success,
-            self.later_observation_button: MIDNIGHT_ANALYST.status_info,
-        }
-        for state_btn, btn_color in state_btn_colors.items():
-            state_btn.setCheckable(True)
-            state_btn.setStyleSheet(
-                f"QPushButton {{ border-radius: 5px; padding: 4px 10px; }} "
-                f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.surface_3}; "
-                f"color: {btn_color}; border: 1px solid {btn_color}; font-weight: 700; }}"
-            )
-        self.edit_observation_reason_button.clicked.connect(self._edit_observation_reason)
-        self.pending_observation_button.clicked.connect(lambda: self._set_observation_state("pending"))
-        self.confirm_observation_button.clicked.connect(lambda: self._set_observation_state("confirmed"))
-        self.later_observation_button.clicked.connect(lambda: self._set_observation_state("deferred"))
-        self._observation_buttons = (
-            self.pending_observation_button,
-            self.confirm_observation_button,
-            self.later_observation_button,
-            self.edit_observation_reason_button,
-        )
-        for index, button in enumerate(self._observation_buttons):
-            button.setEnabled(False)
-            observation_actions.addWidget(button, index // 2, index % 2)
-        observation_layout.addLayout(observation_actions)
-        self.observation_group = observation_group
-        candidate_layout.addWidget(observation_group)
+        observation = build_observation_controls(self._edit_observation_reason, self._set_observation_state)
+        self.observation_group = observation.observation_group
+        self.observation_reason_label = observation.observation_reason_label
+        self.observation_change_label = observation.observation_change_label
+        self.observation_state_label = observation.observation_state_label
+        self.pending_observation_button = observation.pending_observation_button
+        self.confirm_observation_button = observation.confirm_observation_button
+        self.later_observation_button = observation.later_observation_button
+        self.edit_observation_reason_button = observation.edit_observation_reason_button
+        self._observation_buttons = observation._observation_buttons
+        candidate_layout.addWidget(self.observation_group)
 
         # 候選列與不同代號數量和更新狀態分開呈現。
-        candidate_status_layout = QHBoxLayout()
+        candidate_status_layout, self.stats_label, self.status_label = build_candidate_status_row()
         self.candidate_status_layout = candidate_status_layout
-        self.stats_label = QLabel("候選列／不同代號數尚未讀取")
-        self.stats_label.setObjectName("watchlistStats")
-        self.stats_label.setProperty("role", "summary")
-        candidate_status_layout.addWidget(self.stats_label)
-
-        self.status_label = QLabel("尚未載入")
-        self.status_label.setObjectName("watchlistStatus")
-        self.status_label.setProperty("role", "status")
-        self.status_label.setWordWrap(True)
-        candidate_status_layout.addWidget(self.status_label, stretch=1)
         self._set_status_label("尚未載入", level="info")
         candidate_layout.insertLayout(
             candidate_layout.indexOf(self.stocks_table),
@@ -868,127 +460,25 @@ class WatchlistView(QWidget):
 
         # ========== 右側：已保存選股清單 ==========
         # 右側只處理保存後的清單，不再混入候選池的新增／移除操作。
-        universe_group = QGroupBox("已保存選股清單")
-        self.saved_codes_panel = universe_group
-        universe_group.setObjectName("watchlistUniversePanel")
-        universe_layout = QVBoxLayout(universe_group)
-        universe_layout.setSpacing(8)
-        universe_layout.setContentsMargins(12, 14, 12, 12)
-
-        universe_hint = QLabel("選取清單查看股票；可載入回候選池或管理清單內容。")
-        universe_hint.setProperty("role", "muted")
-        universe_hint.setObjectName("watchlistUniverseHint")
-        self.universe_hint = universe_hint
-        universe_layout.addWidget(universe_hint)
-
-        list_header_layout = QHBoxLayout()
-        list_header = QLabel("已保存清單")
-        list_header.setFont(work_title_font)
-        list_header_layout.addWidget(list_header)
-        list_header_layout.addStretch()
-        self.refresh_universe_btn = QPushButton("刷新")
-        self.refresh_universe_btn.setProperty("variant", "ghost")
-        self.refresh_universe_btn.setMinimumHeight(30)
-        self.refresh_universe_btn.setMaximumWidth(72)
-        self.refresh_universe_btn.clicked.connect(self._refresh_universe_list)
-        list_header_layout.addWidget(self.refresh_universe_btn)
-        universe_layout.addLayout(list_header_layout)
-
-        self.universe_state_label = QLabel("尚未載入保存清單。")
-        self.universe_state_label.setProperty("role", "status")
-        self.universe_state_label.setProperty("statusTone", "info")
-        self.universe_state_label.setWordWrap(True)
-        universe_layout.addWidget(self.universe_state_label)
-
-        # 右側內部只分割「清單」與「預覽」，而不是再切一個候選池操作欄。
-        management_splitter = QSplitter(Qt.Vertical)
-        management_splitter.setObjectName("watchlistManagementSplitter")
-        management_splitter.setChildrenCollapsible(False)
-        self.management_splitter = management_splitter
-        self.universe_splitter = management_splitter
-
-        universe_list_section = QWidget()
-        universe_list_section.setObjectName("watchlistUniverseListSection")
-        universe_list_section_layout = QVBoxLayout(universe_list_section)
-        universe_list_section_layout.setSpacing(6)
-        universe_list_section_layout.setContentsMargins(0, 0, 0, 0)
-        self.universe_list = QListWidget()
-        self.universe_list.setObjectName("watchlistUniverseList")
-        self.universe_list.setUniformItemSizes(True)
-        self.universe_list.setFocusPolicy(Qt.StrongFocus)
-        self.universe_list.setAccessibleName("已保存選股清單")
-        self.universe_list.setAccessibleDescription(
-            "可用方向鍵選取保存清單；下方預覽只讀取既有清單內容。"
+        universe, universe_group, universe_layout = build_saved_universe_panel(
+            work_title_font, self._refresh_universe_list, self._preview_universe_stocks,
+            self._select_universe_stock, self._open_universe_stock_analysis,
+            self._load_universe_to_watchlist, self._create_universe, self._edit_universe,
+            self._delete_universe,
         )
-        self.universe_list.setMinimumHeight(100)
-        self.universe_list.setWordWrap(True)
-        self.universe_list.setUniformItemSizes(False)
-        ensure_visible_rows(self.universe_list, 5)
-        universe_list_section_layout.addWidget(self.universe_list)
-        management_splitter.addWidget(universe_list_section)
-
-        universe_preview_section = QWidget()
-        universe_preview_section.setObjectName("watchlistUniversePreviewSection")
-        universe_preview_section_layout = QVBoxLayout(universe_preview_section)
-        universe_preview_section_layout.setSpacing(6)
-        universe_preview_section_layout.setContentsMargins(0, 0, 0, 0)
-        preview_label = QLabel("清單個股　單擊看行情摘要 · 雙擊開啟個股研究")
-        preview_label.setProperty("role", "muted")
-        preview_label.setWordWrap(True)
-        universe_preview_section_layout.addWidget(preview_label)
-        self.universe_preview_status = QLabel("請先選取已保存的代碼清單，以預覽其中個股。")
-        self.universe_preview_status.setWordWrap(True)
-        universe_preview_section_layout.addWidget(self.universe_preview_status)
-        self.universe_stock_list = QListWidget()
-        self.universe_stock_list.setObjectName("watchlistUniverseStockList")
-        self.universe_stock_list.setUniformItemSizes(True)
-        self.universe_stock_list.setFocusPolicy(Qt.StrongFocus)
-        self.universe_stock_list.setAccessibleName("已保存清單個股預覽")
-        self.universe_stock_list.setAccessibleDescription(
-            "按一下或用方向鍵選取，在清單上方查看行情摘要；雙擊開啟個股研究。"
-        )
-        self.universe_stock_list.setMinimumHeight(100)
-        self.universe_stock_list.setWordWrap(True)
-        self.universe_stock_list.setUniformItemSizes(False)
-        ensure_visible_rows(self.universe_stock_list, 5)
-        universe_preview_section_layout.addWidget(self.universe_stock_list)
-        management_splitter.addWidget(universe_preview_section)
-        management_splitter.setStretchFactor(0, 2)
-        management_splitter.setStretchFactor(1, 3)
-        management_splitter.setSizes([220, 300])
-        universe_layout.addWidget(management_splitter, stretch=1)
-
-        self.universe_list.itemSelectionChanged.connect(self._preview_universe_stocks)
-        self.universe_stock_list.currentItemChanged.connect(self._select_universe_stock)
-        self.universe_stock_list.itemDoubleClicked.connect(self._open_universe_stock_analysis)
-
-        # 右側底部是同一組清單動作，採兩列緊湊排列以避免在 1280x720 裁切按鈕。
-        universe_action_vbox = QVBoxLayout()
-        universe_action_vbox.setSpacing(6)
-        self.load_to_watchlist_btn = QPushButton("載入到候選池")
-        self.load_to_watchlist_btn.setProperty("variant", "secondary")
-        self.load_to_watchlist_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.load_to_watchlist_btn.clicked.connect(self._load_universe_to_watchlist)
-        universe_action_vbox.addWidget(self.load_to_watchlist_btn)
-
-        universe_crud_layout = QHBoxLayout()
-        universe_crud_layout.setSpacing(6)
-        self.create_universe_btn = QPushButton("新增")
-        self.create_universe_btn.setProperty("variant", "secondary")
-        self.create_universe_btn.clicked.connect(self._create_universe)
-        universe_crud_layout.addWidget(self.create_universe_btn)
-
-        self.edit_universe_btn = QPushButton("編輯")
-        self.edit_universe_btn.setProperty("variant", "secondary")
-        self.edit_universe_btn.clicked.connect(self._edit_universe)
-        universe_crud_layout.addWidget(self.edit_universe_btn)
-
-        self.delete_universe_btn = QPushButton("刪除")
-        self.delete_universe_btn.setProperty("variant", "danger")
-        self.delete_universe_btn.clicked.connect(self._delete_universe)
-        universe_crud_layout.addWidget(self.delete_universe_btn)
-        universe_action_vbox.addLayout(universe_crud_layout)
-        universe_layout.addLayout(universe_action_vbox)
+        self.create_universe_btn = universe.create_universe_btn
+        self.delete_universe_btn = universe.delete_universe_btn
+        self.edit_universe_btn = universe.edit_universe_btn
+        self.load_to_watchlist_btn = universe.load_to_watchlist_btn
+        self.management_splitter = universe.management_splitter
+        self.refresh_universe_btn = universe.refresh_universe_btn
+        self.saved_codes_panel = universe.saved_codes_panel
+        self.universe_hint = universe.universe_hint
+        self.universe_list = universe.universe_list
+        self.universe_preview_status = universe.universe_preview_status
+        self.universe_splitter = universe.universe_splitter
+        self.universe_state_label = universe.universe_state_label
+        self.universe_stock_list = universe.universe_stock_list
 
         if self.universe_service:
             self._refresh_universe_list()
@@ -1015,50 +505,13 @@ class WatchlistView(QWidget):
         main_splitter.setStretchFactor(2, 2)
         main_splitter.setSizes([640, 340, 260])
 
-        self.group_sidebar = QFrame()
-        self.group_sidebar.setObjectName("watchlistGroupSidebar")
-        self.group_sidebar.setFixedWidth(176)
-        self.group_sidebar.setStyleSheet(
-            f"QFrame#watchlistGroupSidebar {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
+        sidebar = build_group_sidebar(
+            self._on_group_sidebar_changed, self._create_watchlist_group, self._delete_watchlist_group,
         )
-        group_sidebar_layout = QVBoxLayout(self.group_sidebar)
-        group_sidebar_layout.setContentsMargins(8, 8, 8, 8)
-        group_sidebar_layout.setSpacing(6)
-        group_sidebar_title = QLabel("自選清單組別", self.group_sidebar)
-        group_sidebar_title.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-weight: 700; font-size: 9.5pt;"
-        )
-        group_sidebar_layout.addWidget(group_sidebar_title)
-        group_sidebar_hint = QLabel("最多 5 組・純自選每組 50 檔", self.group_sidebar)
-        group_sidebar_hint.setWordWrap(True)
-        group_sidebar_hint.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 8.5pt;"
-        )
-        group_sidebar_layout.addWidget(group_sidebar_hint)
-        self.group_list_widget = QListWidget(self.group_sidebar)
-        self.group_list_widget.setObjectName("watchlistGroupList")
-        self.group_list_widget.setAccessibleName("自選清單組別列表")
-        self.group_list_widget.setStyleSheet(
-            f"QListWidget#watchlistGroupList::item:selected {{"
-            f" color: {MIDNIGHT_ANALYST.text_primary}; background: {MIDNIGHT_ANALYST.table_selected}; }}"
-        )
-        self.group_list_widget.setMaximumHeight(180)
-        self.group_list_widget.currentRowChanged.connect(self._on_group_sidebar_changed)
-        group_sidebar_layout.addWidget(self.group_list_widget)
-        group_btn_row = QHBoxLayout()
-        group_btn_row.setSpacing(4)
-        self.sidebar_add_group_btn = QPushButton("+ 新建", self.group_sidebar)
-        self.sidebar_add_group_btn.setStyleSheet("padding: 3px 6px; min-height: 24px; font-size: 8.5pt;")
-        self.sidebar_add_group_btn.clicked.connect(self._create_watchlist_group)
-        group_btn_row.addWidget(self.sidebar_add_group_btn, 1)
-        self.sidebar_delete_group_btn = QPushButton("刪除", self.group_sidebar)
-        self.sidebar_delete_group_btn.setStyleSheet("padding: 3px 6px; min-height: 24px; font-size: 8.5pt;")
-        self.sidebar_delete_group_btn.clicked.connect(self._delete_watchlist_group)
-        group_btn_row.addWidget(self.sidebar_delete_group_btn, 1)
-        group_sidebar_layout.addLayout(group_btn_row)
-        group_sidebar_layout.addStretch(1)
-        self.group_sidebar.hide()
+        self.group_sidebar = sidebar.group_sidebar
+        self.group_list_widget = sidebar.group_list_widget
+        self.sidebar_add_group_btn = sidebar.sidebar_add_group_btn
+        self.sidebar_delete_group_btn = sidebar.sidebar_delete_group_btn
 
         self._body_container = QWidget()
         self._body_container.setObjectName("watchlistBodyContainer")
@@ -1092,172 +545,25 @@ class WatchlistView(QWidget):
         return [w0, w1, w2]
 
     def _build_selected_stock_preview_card(self) -> QFrame:
-        """建立 Mockup 6 右側個股快速預覽卡片（全誠實狀態，不虛構即時走勢或指標）。"""
-        card = QFrame()
-        card.setObjectName("watchlistSelectedStockPreviewCard")
-        card.setMinimumWidth(260)
-        card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
-        card.setStyleSheet(
-            f"QFrame#watchlistSelectedStockPreviewCard {{ background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"border-radius: {MIDNIGHT_ANALYST.radius_panel}px; }}"
-        )
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(14, 14, 14, 14)
-        layout.setSpacing(10)
-
-        # Header: eyebrow + source badge + title + meta
-        top_row = QHBoxLayout()
-        top_row.setSpacing(6)
-        eyebrow = QLabel("個股快速預覽")
-        eyebrow.setObjectName("watchlistPreviewEyebrow")
-        eyebrow.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.accent}; font-size: 11px; font-weight: 700;"
-        )
-        top_row.addWidget(eyebrow)
-        top_row.addStretch()
-        self.preview_source_badge = QLabel("未選取")
-        self.preview_source_badge.setObjectName("watchlistPreviewSourceBadge")
-        self.preview_source_badge.setStyleSheet(
-            f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 4px; "
-            f"padding: 2px 8px; font-size: 11px; font-weight: 600;"
-        )
-        top_row.addWidget(self.preview_source_badge)
-        layout.addLayout(top_row)
-
-        self.preview_stock_title = QLabel("尚未選取個股")
-        self.preview_stock_title.setObjectName("watchlistPreviewStockTitle")
-        self.preview_stock_title.setWordWrap(True)
-        self.preview_stock_title.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 17px; font-weight: 700;"
-        )
-        layout.addWidget(self.preview_stock_title)
-
-        self.preview_stock_meta = QLabel("點選左側候選列，即可預覽保存來源、查看狀態與研究入口。")
-        self.preview_stock_meta.setObjectName("watchlistPreviewStockMeta")
-        self.preview_stock_meta.setWordWrap(True)
-        self.preview_stock_meta.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px;"
-        )
-        layout.addWidget(self.preview_stock_meta)
-
-        # 當前行情和原研究保存快照分開顯示，避免把最新價格當成當時依據。
-        self.current_stock_preview = None
-        self._current_stock_preview_code = ""
-        if self.config is not None and getattr(self.config, "db_file", None):
-            from ui_qt.widgets.research_digest import StockPreview
-
-            self.current_stock_preview = StockPreview(self.config, card)
-            self.current_stock_preview.setObjectName("watchlistCurrentStockPreview")
-            layout.addWidget(self.current_stock_preview)
-
-        # 原研究保存的價格與日期保留在自己的區塊。
-        quote_frame = QFrame()
-        quote_frame.setObjectName("watchlistPreviewQuoteFrame")
-        quote_frame.setStyleSheet(
-            f"QFrame#watchlistPreviewQuoteFrame {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 8px; }}"
-        )
-        quote_layout = QVBoxLayout(quote_frame)
-        quote_layout.setContentsMargins(12, 10, 12, 10)
-        quote_layout.setSpacing(6)
-
-        self.preview_price_label = QLabel("保存時收盤：尚未選取")
-        self.preview_price_label.setObjectName("watchlistPreviewPrice")
-        self.preview_price_label.setWordWrap(True)
-        self.preview_price_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 18px; font-weight: 700;"
-        )
-        quote_layout.addWidget(self.preview_price_label)
-
-        self.preview_change_label = QLabel("漲跌幅：未知（候選池不預載日線報價，非 0）")
-        self.preview_change_label.setObjectName("watchlistPreviewChange")
-        self.preview_change_label.setWordWrap(True)
-        self.preview_change_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px;"
-        )
-        quote_layout.addWidget(self.preview_change_label)
-
-        self.preview_date_label = QLabel("行情資料日：未知｜決策日：未知")
-        self.preview_date_label.setObjectName("watchlistPreviewDate")
-        self.preview_date_label.setWordWrap(True)
-        self.preview_date_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 11px;"
-        )
-        quote_layout.addWidget(self.preview_date_label)
-
-        self.preview_chart_notice = QLabel(
-            "本區顯示研究保存時的行情與日期。缺值標為未知，不虛構價格或走勢。"
-            + ("上方目前行情依各自資料日顯示。" if self.current_stock_preview is not None else "")
-        )
-        self.preview_chart_notice.setObjectName("watchlistPreviewChartNotice")
-        self.preview_chart_notice.setWordWrap(True)
-        self.preview_chart_notice.setStyleSheet(
-            f"background: {MIDNIGHT_ANALYST.surface_3}; color: {MIDNIGHT_ANALYST.text_muted}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 6px; "
-            f"padding: 8px 10px; font-size: 11px;"
-        )
-        quote_layout.addWidget(self.preview_chart_notice)
-        layout.addWidget(quote_frame)
-
-        # Metadata Facts Grid (2 columns)
-        facts_frame = QFrame()
-        facts_frame.setObjectName("watchlistPreviewFactsFrame")
-        facts_frame.setStyleSheet(
-            f"QFrame#watchlistPreviewFactsFrame {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border_subtle}; border-radius: 8px; }}"
-        )
-        facts_grid = QGridLayout(facts_frame)
-        facts_grid.setContentsMargins(12, 10, 12, 10)
-        facts_grid.setHorizontalSpacing(10)
-        facts_grid.setVerticalSpacing(6)
-
-        def _make_fact(row_idx: int, col_idx: int, label_txt: str) -> QLabel:
-            box = QVBoxLayout()
-            box.setSpacing(1)
-            k_lbl = QLabel(label_txt)
-            k_lbl.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_muted}; font-size: 11px;")
-            v_lbl = QLabel("—")
-            v_lbl.setWordWrap(True)
-            v_lbl.setStyleSheet(
-                f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 12px; font-weight: 600;"
-            )
-            box.addWidget(k_lbl)
-            box.addWidget(v_lbl)
-            facts_grid.addLayout(box, row_idx, col_idx)
-            return v_lbl
-
-        self.preview_fact_source = _make_fact(0, 0, "名單來源")
-        self.preview_fact_added = _make_fact(0, 1, "加入時間")
-        self.preview_fact_review = _make_fact(1, 0, "查看狀態")
-        self.preview_fact_result_id = _make_fact(1, 1, "保存來源鍵")
-        self.preview_fact_notes = _make_fact(2, 0, "研究備註")
-        self.preview_fact_saved_price = _make_fact(2, 1, "保存快照價")
-        self.preview_fact_review.setText("尚未選取")
-        self.preview_fact_source.setText("尚未選取")
-        self.preview_fact_saved_price.setText("尚未載入（非 0）")
-        layout.addWidget(facts_frame)
-
-        self.preview_excerpt_label = QLabel(
-            "選取任一候選股票後，下方按鈕可直接開啟完整個股研究報告。"
-        )
-        self.preview_excerpt_label.setObjectName("watchlistPreviewExcerpt")
-        self.preview_excerpt_label.setWordWrap(True)
-        self.preview_excerpt_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 12px;"
-        )
-        layout.addWidget(self.preview_excerpt_label)
-        layout.addStretch(1)
-
-        self.preview_open_research_btn = QPushButton("開啟個股研究 →")
-        self.preview_open_research_btn.setObjectName("watchlistPreviewOpenResearchButton")
-        self.preview_open_research_btn.setProperty("variant", "primary")
-        self.preview_open_research_btn.setAccessibleName("從快速預覽開啟個股研究")
-        self.preview_open_research_btn.setMinimumHeight(38)
-        self.preview_open_research_btn.setEnabled(False)
-        self.preview_open_research_btn.clicked.connect(self._open_stock_analysis)
-        layout.addWidget(self.preview_open_research_btn)
+        """建立個股快速預覽，保留當前與原保存行情各自來源。"""
+        card, preview = build_selected_stock_preview_card(self.config, self._open_stock_analysis)
+        self._current_stock_preview_code = preview._current_stock_preview_code
+        self.current_stock_preview = preview.current_stock_preview
+        self.preview_change_label = preview.preview_change_label
+        self.preview_chart_notice = preview.preview_chart_notice
+        self.preview_date_label = preview.preview_date_label
+        self.preview_excerpt_label = preview.preview_excerpt_label
+        self.preview_fact_added = preview.preview_fact_added
+        self.preview_fact_notes = preview.preview_fact_notes
+        self.preview_fact_result_id = preview.preview_fact_result_id
+        self.preview_fact_review = preview.preview_fact_review
+        self.preview_fact_saved_price = preview.preview_fact_saved_price
+        self.preview_fact_source = preview.preview_fact_source
+        self.preview_open_research_btn = preview.preview_open_research_btn
+        self.preview_price_label = preview.preview_price_label
+        self.preview_source_badge = preview.preview_source_badge
+        self.preview_stock_meta = preview.preview_stock_meta
+        self.preview_stock_title = preview.preview_stock_title
         return card
 
     @staticmethod
@@ -1407,60 +713,16 @@ class WatchlistView(QWidget):
         layout_mode = main_is_narrow
         self._watchlist_layout_mode = layout_mode
 
-        if main_is_narrow:
-            self.main_splitter.setOrientation(Qt.Vertical)
-            self.main_splitter.setSizes(
-                self._three_pane_sizes(self.height(), vertical=True)
-            )
-            self.work_title.setVisible(False)
-            self.candidate_hint.setVisible(False)
-            self.universe_hint.setVisible(False)
-            self.analysis_hint.setVisible(False)
-        else:
-            self.main_splitter.setOrientation(Qt.Horizontal)
-            self.main_splitter.setSizes(
-                self._three_pane_sizes(self.width(), vertical=False)
-            )
-            # 外層 QGroupBox 已提供唯一主標題，避免桌面版重複顯示「觀察候選池」。
-            self.work_title.setVisible(False)
-            self.candidate_hint.setVisible(not product)
-            self.universe_hint.setVisible(True)
-            self.analysis_hint.setVisible(True)
-
-        action_direction = (
-            QBoxLayout.Direction.TopToBottom
-            if main_is_narrow
-            else QBoxLayout.Direction.LeftToRight
+        apply_watchlist_layout(
+            main_is_narrow=main_is_narrow, product=product, width=self.width(), height=self.height(),
+            pane_sizes=self._three_pane_sizes, main_splitter=self.main_splitter,
+            work_title=self.work_title, candidate_hint=self.candidate_hint,
+            universe_hint=self.universe_hint, analysis_hint=self.analysis_hint,
+            watchlist_ops_layout=self.watchlist_ops_layout, research_actions_layout=self.research_actions_layout,
+            batch_actions_layout=self.batch_actions_layout,
+            secondary_actions_layout=getattr(self, "secondary_actions_layout", None),
+            management_splitter=getattr(self, "management_splitter", None),
         )
-        self.watchlist_ops_layout.setDirection(
-            QBoxLayout.Direction.LeftToRight
-            if product and self.width() >= 570
-            else action_direction
-        )
-        detail_actions_direction = QBoxLayout.TopToBottom if product and self.width() < 1150 else action_direction
-        self.research_actions_layout.setDirection(detail_actions_direction)
-        self.batch_actions_layout.setDirection(detail_actions_direction)
-        if hasattr(self, "secondary_actions_layout"):
-            self.secondary_actions_layout.setDirection(action_direction)
-
-        # 子元件的窄版尺寸先完成，再重設主分割比例，避免 Qt 依舊的 sizeHint
-        # 把面板強制擠壓而造成內部內容重疊。
-        if main_is_narrow:
-            self.main_splitter.setSizes(
-                self._three_pane_sizes(self.main_splitter.height(), vertical=True)
-            )
-        else:
-            self.main_splitter.setSizes(
-                self._three_pane_sizes(self.main_splitter.width(), vertical=False)
-            )
-
-        if hasattr(self, "management_splitter"):
-            # 右側固定採上下分割：上方選清單，下方看股票預覽。
-            self.management_splitter.setOrientation(Qt.Vertical)
-            height = max(self.height(), 520)
-            self.management_splitter.setSizes(
-                [max(160, int(height * 0.38)), max(180, int(height * 0.62))]
-            )
 
     def _toggle_advanced_research(self, expanded: bool) -> None:
         """顯示／隱藏已保存研究明細，不改變目前選取與來源 binding。"""
@@ -1502,82 +764,15 @@ class WatchlistView(QWidget):
     def _get_lightweight_row_index(
         self, model: PandasTableModel
     ) -> list[tuple[str, str, str, str, str, object, bool, bool]]:
-        """依 model 列快取一次建置不可變搜尋/分區索引，避免在 GUI 執行緒呼叫 DataFrame.copy() / to_dict()。"""
+        """依模型身分與版本快取搜尋索引，不複製 DataFrame。"""
         model_key = (id(model), int(getattr(model, "_mutation_epoch", 0)))
         if self._candidate_row_index_key == model_key:
             return self._candidate_row_index
-
         from ui_qt.views.watchlist_product_layout import WatchlistProductLayout
 
-        row_count = model.rowCount()
-        if row_count <= 0:
-            self._candidate_row_index = []
-            self._candidate_row_index_key = model_key
-            return self._candidate_row_index
-
-        col_reader = getattr(model, "column_values", None)
-        if callable(col_reader):
-            codes = col_reader("證券代號")
-            names = col_reader("證券名稱")
-            sources = col_reader("source")
-            source_labels = col_reader("來源")
-            identities = col_reader("review_source_identity")
-            source_ids = col_reader("source_id")
-            bookmarks = col_reader("research_bookmark")
-        else:
-            df = model.getDataFrame()
-            codes = df["證券代號"].tolist() if "證券代號" in df.columns else []
-            names = df["證券名稱"].tolist() if "證券名稱" in df.columns else []
-            sources = df["source"].tolist() if "source" in df.columns else []
-            source_labels = df["來源"].tolist() if "來源" in df.columns else []
-            identities = df["review_source_identity"].tolist() if "review_source_identity" in df.columns else []
-            source_ids = df["source_id"].tolist() if "source_id" in df.columns else []
-            bookmarks = df["research_bookmark"].tolist() if "research_bookmark" in df.columns else []
-
-        verify_fn = WatchlistProductLayout.verify_bookmark_fields
-        declared_sources = {
-            DAILY_MARKET_RESEARCH_BOOKMARK_SOURCE,
-            DAILY_MARKET_TECHNICAL_UNIVERSE_V4_BOOKMARK_SOURCE,
-            DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_RESEARCH_BOOKMARK_SOURCE,
-            DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_MA_RESEARCH_BOOKMARK_SOURCE,
-            DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_BOOKMARK_SOURCE,
-            DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_BOOKMARK_SOURCE_V2,
-            DAILY_MARKET_TECHNICAL_OFFICIAL_DISPOSITION_REVENUE_ARCHIVED_BOOKMARK_SOURCE_V3,
-            "technical_official_disposition_composite_research_bookmark",
-            "technical_official_disposition_composite_research_bookmark_v2",
-        }
-        has_bookmarks_col = len(bookmarks) == row_count
-        has_source_ids_col = len(source_ids) == row_count
-        has_identities_col = len(identities) == row_count
-        has_sources_col = len(sources) == row_count
-        has_source_labels_col = len(source_labels) == row_count
-        has_names_col = len(names) == row_count
-        has_codes_col = len(codes) == row_count
-
-        entries: list[tuple[str, str, str, str, str, object, bool, bool]] = []
-        for idx in range(row_count):
-            raw_code = codes[idx] if has_codes_col else ""
-            code = "" if raw_code is None or (isinstance(raw_code, float) and math.isnan(raw_code)) else str(raw_code).strip()
-            code_cf = code.casefold()
-            raw_name = names[idx] if has_names_col else ""
-            name_cf = "" if raw_name is None or (isinstance(raw_name, float) and math.isnan(raw_name)) else str(raw_name).strip().casefold()
-            raw_source = sources[idx] if has_sources_col else ""
-            source_str = "" if raw_source is None or (isinstance(raw_source, float) and math.isnan(raw_source)) else str(raw_source).strip()
-            raw_source_label = source_labels[idx] if has_source_labels_col else ""
-            source_label = "" if raw_source_label is None or (isinstance(raw_source_label, float) and math.isnan(raw_source_label)) else str(raw_source_label).strip()
-            raw_identity = identities[idx] if has_identities_col else None
-            identity = raw_identity if isinstance(raw_identity, WatchlistReviewSourceIdentity) else None
-            raw_sid = source_ids[idx] if has_source_ids_col else ""
-            source_id = "" if raw_sid is None or (isinstance(raw_sid, float) and math.isnan(raw_sid)) else str(raw_sid).strip()
-            payload = bookmarks[idx] if has_bookmarks_col else None
-            bm_verified = verify_fn(code, source_str, source_id, payload) if payload is not None else False
-            bm_declared = bool(
-                (payload is not None and self._has_research_bookmark(payload))
-                or (source_str or source_label) in declared_sources
-            )
-            entries.append(
-                (code, code_cf, name_cf, source_str, source_label, identity, bm_verified, bm_declared)
-            )
+        entries = build_candidate_row_index(
+            model, WatchlistProductLayout.verify_bookmark_fields, self._has_research_bookmark
+        )
         self._candidate_row_index = entries
         self._candidate_row_index_key = model_key
         return entries
@@ -1614,9 +809,6 @@ class WatchlistView(QWidget):
 
         entries = self._get_lightweight_row_index(model)
         query = self.candidate_search_input.text().strip().casefold()
-        matching_count = 0
-        eligible_count = 0
-        eligible_codes: set[str] = set()
         review_filter = self._candidate_review_filter
         counts = dict.fromkeys(self.review_filter_buttons, 0)
         states_by_identity = {
@@ -1644,87 +836,11 @@ class WatchlistView(QWidget):
         else:
             hidden_cache = self._row_hidden_cache
 
-        typed_count = 0
-        unknown_count = 0
-        pure_self_count = 0
-        manual_cnt = 0
-        other_cnt = 0
-        unmarked_cnt = 0
-
-        updates_were_enabled = table.updatesEnabled()
-        table.setUpdatesEnabled(False)
-        try:
-            for row_index, entry in enumerate(entries):
-                code, code_cf, name_cf, source_str, source_label, identity, bm_verified, bm_declared = entry
-                if bm_verified:
-                    typed_count += 1
-                elif bm_declared:
-                    unknown_count += 1
-                if not bm_verified and source_str == "manual":
-                    pure_self_count += 1
-
-                if section_filter is not None:
-                    if use_fast_section_filter:
-                        if active_section == "research_bookmarks":
-                            in_section = bm_verified
-                        elif active_section == "pure_self":
-                            in_section = (not bm_verified) and (source_str == "manual")
-                        elif active_section == "candidates":
-                            in_section = not bm_verified
-                        else:
-                            in_section = True
-                    else:
-                        in_section = bool(
-                            section_filter(
-                                {
-                                    "證券代號": code,
-                                    "source": source_str,
-                                    "來源": source_label,
-                                    "research_bookmark": {"schema_version": "cached"} if bm_verified else None,
-                                }
-                            )
-                        )
-                    if not in_section:
-                        if not hidden_cache[row_index]:
-                            table.setRowHidden(row_index, True)
-                            hidden_cache[row_index] = True
-                        continue
-
-                if source_str == "manual":
-                    manual_cnt += 1
-                elif source_str or source_label:
-                    other_cnt += 1
-                else:
-                    unmarked_cnt += 1
-
-                eligible_count += 1
-                if code:
-                    eligible_codes.add(code)
-                state = states_by_identity.get(identity, "unknown") if identity is not None else "unknown"
-                counts[state] += 1
-                if query:
-                    text_ok = (query in code_cf) or (query in name_cf)
-                else:
-                    text_ok = True
-                matches = text_ok and (review_filter == "all" or state == review_filter)
-                hide = not matches
-                if hidden_cache[row_index] != hide:
-                    table.setRowHidden(row_index, hide)
-                    hidden_cache[row_index] = hide
-                if matches:
-                    matching_count += 1
-        finally:
-            table.setUpdatesEnabled(updates_were_enabled)
-
-        self._last_section_row_stats = (
-            active_section,
-            typed_count,
-            unknown_count,
-            pure_self_count,
-            manual_cnt,
-            other_cnt,
-            unmarked_cnt,
-            eligible_count,
+        matching_count, eligible_count, eligible_codes, self._last_section_row_stats = (
+            apply_candidate_row_filters(
+                entries, query, states_by_identity, review_filter, counts, section_filter,
+                active_section, use_fast_section_filter, table, hidden_cache,
+            )
         )
 
         self._last_applied_search_sig = (
@@ -2927,38 +2043,10 @@ class WatchlistView(QWidget):
             if self._columns_fitted_for_schema != visible_schema:
                 logger.info("[WatchlistView._load_watchlist] 調整列寬...")
                 try:
-                    tbl_header = self.stocks_table.horizontalHeader()
-                    if tbl_header is not None:
-                        cell_fm = self.stocks_table.fontMetrics()
-                        hdr_fm = tbl_header.fontMetrics()
-                        sample_limit = min(50, self.stocks_model.rowCount())
-                        for col_idx, col_name in enumerate(visible_schema):
-                            max_w = hdr_fm.horizontalAdvance(str(col_name)) + 28
-                            col_vals = self.stocks_model.column_values(col_name)
-                            for sample_val in col_vals[:sample_limit]:
-                                if sample_val is None or (isinstance(sample_val, float) and math.isnan(sample_val)):
-                                    continue
-                                text = str(sample_val)
-                                if len(text) > 40:
-                                    text = text[:40]
-                                w = cell_fm.horizontalAdvance(text) + 24
-                                if w > max_w:
-                                    max_w = w
-                            tbl_header.resizeSection(col_idx, max_w)
-                    clamp_table_column_widths(self.stocks_table)
-                    if tbl_header is not None:
-                        min_widths = {
-                            "證券代號": 80,
-                            "證券名稱": 108,
-                            "加入時間": 138,
-                            "來源": 132,
-                            "推薦來源": 140,
-                            "每日研究收藏": 116,
-                        }
-                        for col_idx, col_name in enumerate(visible_schema):
-                            min_w = min_widths.get(str(col_name))
-                            if min_w is not None and tbl_header.sectionSize(col_idx) < min_w:
-                                tbl_header.resizeSection(col_idx, min_w)
+                    fit_watchlist_columns(
+                        self.stocks_table, self.stocks_model, visible_schema,
+                        clamp_table_column_widths,
+                    )
                     self._columns_fitted_for_schema = visible_schema
                     logger.info("[WatchlistView._load_watchlist] 列寬調整完成")
                 except Exception as e:
@@ -3157,44 +2245,8 @@ class WatchlistView(QWidget):
             self._set_status_label("目前組別無法核對；未新增股票。", level="warning")
             return
         group_id = self._active_watchlist_id
-        dialog = QDialog(self)
-        dialog.setWindowTitle("新增股票到候選池")
-        dialog.setMinimumWidth(400)
-        
-        layout = QVBoxLayout(dialog)
-        
-        # 股票代號輸入
-        code_layout = QHBoxLayout()
-        code_layout.addWidget(QLabel("股票代號:"))
-        code_input = QLineEdit()
-        code_input.setPlaceholderText("例如：2330")
-        code_layout.addWidget(code_input)
-        layout.addLayout(code_layout)
-        
-        # 股票名稱輸入（可選）
-        name_layout = QHBoxLayout()
-        name_layout.addWidget(QLabel("股票名稱:"))
-        name_input = QLineEdit()
-        name_input.setPlaceholderText("可選，留空將自動查詢")
-        name_layout.addWidget(name_input)
-        layout.addLayout(name_layout)
-        
-        # 備註
-        notes_layout = QVBoxLayout()
-        notes_layout.addWidget(QLabel("備註:"))
-        notes_input = QTextEdit()
-        notes_input.setMaximumHeight(80)
-        notes_layout.addWidget(notes_input)
-        layout.addLayout(notes_layout)
-        
-        # 按鈕
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        from ui_qt.utils.date_format import localize_button_box
-        localize_button_box(buttons)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        
+        dialog, code_input, name_input, notes_input = build_add_stock_dialog(self, QDialog)
+
         if dialog.exec() == QDialog.Accepted:
             if group_id != self._active_watchlist_id:
                 self._set_status_label("組別已變更；未新增股票。", level="warning")
@@ -4645,25 +3697,7 @@ class WatchlistView(QWidget):
                 level="warning",
             )
             return
-        labels = []
-        for item in options:
-            membership = item.get("membership_status")
-            pinned_dates = (
-                f"決策日 {item.get('decision_date') or '未提供'}｜"
-                f"資料日 {item.get('data_date') or '未提供'}"
-            )
-            if membership == "not_in_result":
-                detail = (
-                    f"同股明列未入選：{item.get('screening_reason') or '未提供原因'}｜"
-                    f"{pinned_dates}"
-                )
-            elif membership == "saved":
-                detail = f"此股已入選｜{pinned_dates}"
-            else:
-                detail = "來源待驗證"
-            labels.append(
-                f"{item['result_id']}｜{item.get('result_name') or '未命名結果'}｜{detail}"
-            )
+        labels = format_saved_source_labels(options)
         selected_label, accepted = QInputDialog.getItem(
             self,
             "選擇同股保存來源",
@@ -4685,65 +3719,13 @@ class WatchlistView(QWidget):
         except Exception as error:
             self._set_status_label(f"無法驗證來源內容；未寫入來源：{error}", level="error")
             return
-        analysis_date = str(
-            getattr(analysis, "decision_date", "")
-            or getattr(analysis, "analysis_date", "")
-        ).strip()
-        try:
-            parsed_date = date.fromisoformat(analysis_date)
-        except ValueError:
-            parsed_date = None
-        status = str(getattr(analysis, "status", "") or "")
-        current_identity = (
-            status,
-            analysis_date,
-            str(getattr(analysis, "data_date", "") or "").strip(),
-            str(getattr(analysis, "source_id", "") or "").strip(),
-            str(getattr(analysis, "source_snapshot_id", "") or "").strip(),
-            str(getattr(analysis, "source_snapshot_hash", "") or "").strip(),
-        )
-        selected_identity = tuple(
-            str(source.get(field_name, "") or "").strip()
-            for field_name in (
-                "membership_status",
-                "decision_date",
-                "data_date",
-                "source_id",
-                "source_snapshot_id",
-                "source_snapshot_hash",
-            )
-        )
-        exact_membership = status == "saved" or (
-            status == "not_in_result"
-            and bool(str(getattr(analysis, "reasons", "") or "").strip())
-        )
-        if (
-            str(getattr(analysis, "stock_code", "") or "").strip() != code
-            or str(getattr(analysis, "result_id", "") or "").strip() != result_id
-            or current_identity != selected_identity
-            or not exact_membership
-            or parsed_date is None
-            or parsed_date.isoformat() != analysis_date
-            or parsed_date > cutoff
-        ):
+        identity, status = validate_selected_source(code, result_id, source, analysis, cutoff)
+        if identity is None:
             self._set_status_label(
                 "來源與目前股票、決策日或保存內容不一致；未寫入來源，請重新載入清單。",
                 level="warning",
             )
             return
-        source_snapshot_id = str(getattr(analysis, "source_snapshot_id", "") or "").strip()
-        source_snapshot_hash = str(getattr(analysis, "source_snapshot_hash", "") or "").strip()
-        if source_snapshot_id == result_id:
-            source_snapshot_id = ""
-        if source_snapshot_hash == result_id:
-            source_snapshot_hash = ""
-        identity = DecisionIdentity(
-            result_id=result_id,
-            stock_code=code,
-            source_snapshot_id=source_snapshot_id,
-            source_snapshot_hash=source_snapshot_hash,
-            decision_date=analysis_date,
-        )
         source_value = row.get("source_id", "")
         expected_source_id = source_value.strip() if isinstance(source_value, str) else ""
         binder = getattr(self.watchlist_service, "bind_stock_decision_identity", None)

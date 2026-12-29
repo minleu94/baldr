@@ -5,36 +5,36 @@
   "description": "大型 Python 單檔行數棘輪基準（只降不升；以 UTF-8 splitlines() 精確計數，與 Git 一致）",
   "tracked_files": {
     "ui_qt/views/workbench_view.py": {
-      "max_lines": 6062,
-      "note": "已完成 formatter、首頁摘要與 Advice panels 拆分（10,460 -> 6,062），鎖定上限防止回漲"
+      "max_lines": 4986,
+      "note": "本輪切分後鎖定 4,986 行（原棘輪上限 6,062 行）；行為與效能驗證見任務收據。"
     },
     "ui_qt/views/portfolio_view.py": {
       "max_lines": 4960,
       "note": "已完成第三輪拆分（7,869 -> 4,960），保留 Gate 4 契約並鎖定上限"
     },
     "ui_qt/views/recommendation_view.py": {
-      "max_lines": 5237,
-      "note": "已完成設定面板、結果面板、個人化流程與背景執行協調器拆分（10,440 -> 5,237），鎖定上限防止回漲"
+      "max_lines": 4989,
+      "note": "本輪切分後鎖定 4,989 行（原棘輪上限 5,237 行）；行為與效能驗證見任務收據。"
     },
     "ui_qt/views/industry_theme_map_view.py": {
-      "max_lines": 5481,
-      "note": "已完成第二輪拆分（8,326 -> 5,481），降至 7,000 行以下並鎖定上限"
+      "max_lines": 4984,
+      "note": "本輪切分後鎖定 4,984 行（原棘輪上限 5,481 行）；行為與效能驗證見任務收據。"
     },
     "ui_qt/views/update_view.py": {
       "max_lines": 4430,
       "note": "已完成第四階段拆分（7,866 -> 4,430），降至 5,000 行以下並鎖定上限"
     },
     "ui_qt/views/backtest_view.py": {
-      "max_lines": 6885,
-      "note": "待後續排程拆分"
+      "max_lines": 4990,
+      "note": "本輪切分後鎖定 4,990 行（原棘輪上限 6,885 行）；行為與效能驗證見任務收據。"
     },
     "ui_qt/views/watchlist_view.py": {
-      "max_lines": 6005,
-      "note": "待後續排程拆分"
+      "max_lines": 4987,
+      "note": "本輪切分後鎖定 4,987 行；行為與效能驗證見任務收據。"
     },
     "ui_qt/views/stock_research_report_view.py": {
-      "max_lines": 5453,
-      "note": "已完成 Phase 1 拆分（8,769 -> 5,453），鎖定上限防止回漲"
+      "max_lines": 4942,
+      "note": "本輪切分後鎖定 4,942 行（原棘輪上限 5,453 行）；行為與效能驗證見任務收據。"
     },
     "ui_qt/main.py": {
       "max_lines": 1480,
@@ -52,9 +52,57 @@
       "max_lines": 3768,
       "note": "待後續排程拆分"
     },
+    "data_module/portfolio_ml_dataset_assembler.py": {
+      "max_lines": 4988,
+      "note": "本輪拆出 PIT 資料型別並綁定程式來源；驗證見任務收據。"
+    },
+    "app_module/daily_market_technical_official_disposition_query_reader_v1.py": {
+      "max_lines": 4902,
+      "note": "本輪拆出全母體計數與三值邏輯；來源、分母與效能驗證見任務收據。"
+    },
+    "scripts/scheduled/run_daily_recommendation_learning.py": {
+      "max_lines": 4991,
+      "note": "本輪拆出排程來源、快照與收據協作；合成排程與時間邊界驗證見任務收據。"
+    },
+    "ml_module/recommendation_natural_outcome_service.py": {
+      "max_lines": 4926,
+      "note": "本輪拆出自然結果成本與收據型別；來源與研究邊界驗證見任務收據。"
+    },
+    "ml_module/allocation_out_of_core_training_service.py": {
+      "max_lines": 4972,
+      "note": "本輪拆出 OOF 校準報告；成熟度、記憶體與合成管線驗證見任務收據。"
+    },
+    "app_module/stock_research_report_service.py": {
+      "max_lines": 4986,
+      "note": "本輪拆出日期與新鮮度規則；PIT、來源與效能驗證見任務收據。"
+    },
+    "app_module/update_service.py": {
+      "max_lines": 4993,
+      "note": "本輪切分後鎖定 4,993 行；狀態讀取、寫入保護與效能驗證見任務收據。"
+    },
     "data_module/formal_daily_input_producer.py": {
       "max_lines": 4963,
       "note": "Phase 5 已按原件／PIT／Paper 責任拆分（7,273 -> 4,963），鎖定上限"
+    },
+    "data_module/pit_taxonomy_source_producer.py": {
+      "max_lines": 4954,
+      "note": "本輪切分後鎖定 4,954 行；驗證及日曆測試環境差異見任務收據。"
+    },
+    "tests/test_ui_qt_revenue_main_journey.py": {
+      "max_lines": 4942,
+      "note": "F12 UI wait 共用後鎖定 4,942 行；完整隔離旅程已驗證。"
+    },
+    "data_module/portfolio_ml_direct_numeric_store.py": {
+      "max_lines": 4975,
+      "note": "年度 writer 與唯讀 custody 拆分後鎖定；來源指紋及 checkpoint 保護見任務收據。"
+    },
+    "ml_module/current_restated_research_bridge.py": {
+      "max_lines": 4894,
+      "note": "研究橋接與共用釘選清單拆分後鎖定 4,894 行；來源釘選及回歸見任務收據。"
+    },
+    "data_module/paper_daily_execution_producer.py": {
+      "max_lines": 4977,
+      "note": "queue 驗證與 policy 切分後鎖定；協作者來源雜湊與 Paper 回歸見任務收據。"
     }
   }
 }

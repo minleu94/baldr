@@ -20,6 +20,17 @@ def wait_idle(app, view):
     app.processEvents();assert not view.is_busy()
 
 
+def wait_for(app, predicate, *, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if predicate():
+            return
+        time.sleep(0.01)
+    app.processEvents()
+    assert predicate(), "timed out waiting for the expected report state"
+
+
 def test_no_source_keeps_independent_rules_and_explicit_valid_choices(tmp_path):
     config=_config(tmp_path);_seed_normal(config)
     report=StockResearchReportReadService(config).read_report('2330',as_of_date=date(2026,9,8))
@@ -38,12 +49,24 @@ def test_source_picker_loads_exact_run_then_switching_stock_rejects_wrong_advice
     for index in range(view.tabs.count()):
         if 'Rule' in view.tabs.tabText(index):view.tabs.setCurrentIndex(index);break
     app.processEvents()
+    deadline = time.monotonic() + 10
+    while view.saved_source_combo.count() < 2 and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    assert view.saved_source_combo.count() >= 2, view.saved_source_status_label.text()
     assert view.saved_source_combo.currentData() is None
     view.saved_source_combo.setCurrentIndex(1)
-    QTest.mouseClick(view.use_saved_source_button,Qt.LeftButton);wait_idle(app,view)
+    QTest.mouseClick(view.use_saved_source_button,Qt.LeftButton)
+    wait_for(app, lambda: (
+        view.context is not None
+        and view.context.result_id == 'run-1'
+        and view._loaded_report is not None
+        and view._loaded_report.advice.recommendation is not None
+    ))
     assert view.context.result_id=='run-1'
     assert view._loaded_report.advice.recommendation is not None
-    view.stock_search.setText('1101');QTest.mouseClick(view.load_button,Qt.LeftButton);wait_idle(app,view)
+    view.stock_search.setText('1101');QTest.mouseClick(view.load_button,Qt.LeftButton)
+    wait_for(app, lambda: view._loaded_report is not None and view._loaded_report.stock_code == '1101')
     assert view._loaded_report.stock_code=='1101'
     assert view._loaded_report.advice.recommendation is None
     assert not view._loaded_report.saved_source_options
@@ -226,11 +249,20 @@ def test_manual_ui_route_reads_current_fundamentals_but_date_bound_route_keeps_p
     wait_idle(app, view)
     view.tabs.setCurrentIndex(2)
     app.processEvents()
-    fundamentals_tables = view.tabs.widget(2).findChildren(QTableView)
+    from ui_qt.widgets.theme_widgets import CollapsibleSectionPanel
+
+    drawer = view.tabs.widget(2).findChild(
+        CollapsibleSectionPanel, "fundamentalRawDetailsDrawer"
+    )
+    assert drawer is not None
+    drawer.toggle_button.setChecked(True)
+    app.processEvents()
+    fundamentals_tables = drawer.findChildren(QTableView)
     rendered_cells = [
-        fundamentals_tables[0].model().index(row, column).data()
-        for row in range(fundamentals_tables[0].model().rowCount())
-        for column in range(fundamentals_tables[0].model().columnCount())
+        table.model().index(row, column).data()
+        for table in fundamentals_tables
+        for row in range(table.model().rowCount())
+        for column in range(table.model().columnCount())
     ]
     assert any("本期營收觀測" in str(cell) for cell in rendered_cells)
     assert any("987,654" in str(cell) for cell in rendered_cells)

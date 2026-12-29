@@ -137,6 +137,7 @@ _TRAINING_SOURCE_FILES = (
     "app_module/restated_allocation_shadow_service.py",
     "scripts/run_ml_allocation_restated_shadow.py",
     "ml_module/allocation_out_of_core_training_service.py",
+    "ml_module/allocation_ooc_calibration_summary.py",
     "ml_module/allocation_v3_linear_release.py",
     "ml_module/ooc_cross_fitted_calibration.py",
     "ml_module/allocation_release_contract.py",

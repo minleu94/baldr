@@ -6,6 +6,7 @@ from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
+from types import SimpleNamespace
 
 from PySide6.QtCore import QEvent, QObject, QRect, Qt, QSignalBlocker, QTimer, Signal, Slot
 from PySide6.QtGui import QFont, QFontMetrics
@@ -67,6 +68,13 @@ from ui_qt.theme import MIDNIGHT_ANALYST
 from ui_qt.widgets.industry_rotation_chart import IndustryRotationChartWidget
 from ui_qt.widgets.page_header import PageHeader
 from ui_qt.widgets.table_delegates import NumericTableDelegate
+from ui_qt.views.industry_theme.heatmap_order import heatmap_metric_value, order_heatmap_rows
+from ui_qt.views.industry_theme.heatmap_tile import build_heatmap_tile
+from ui_qt.views.industry_theme.stock_lookup import search_stock_mappings
+from ui_qt.views.industry_theme.version_panel import build_version_panel
+from ui_qt.views.industry_theme.observation_cards import build_observation_cards
+from ui_qt.views.industry_theme.comparison_widgets import build_comparison_widgets
+from ui_qt.views.industry_theme.quick_navigation import build_quick_navigation
 from ui_qt.views.industry_theme import catalog_panel as _theme_catalog
 from ui_qt.views.industry_theme import cards_and_metrics as _theme_cards
 from ui_qt.views.industry_theme import exploration_visuals as _theme_vis
@@ -317,182 +325,36 @@ class IndustryThemeMapView(QWidget):
         self.title_label.setAccessibleName("產業與題材頁標題")
         scroll_container_layout.addWidget(self.page_header)
 
-        self.version_group = QFrame(self.scroll_container)
-        self.version_group.setObjectName("industryThemeVersionPicker")
-        self.version_group.setStyleSheet(
-            f"QFrame#industryThemeVersionPicker {{ background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 6px; }}"
+        version_panel = build_version_panel(
+            self.scroll_container, self.page_header,
+            SimpleNamespace(
+                _update_controls=self._update_controls,
+                _load_selected_catalog_version=self._load_selected_catalog_version,
+                build_latest_snapshot=self.build_latest_snapshot,
+                load_latest_snapshot=self.load_latest_snapshot,
+                refresh_catalog_versions=self.refresh_catalog_versions,
+                _choose_catalog_root=self._choose_catalog_root,
+                clear_research=self.clear_research,
+            ),
+            self._build_latest_snapshot_callback is not None,
         )
-        version_layout = QVBoxLayout(self.version_group)
-        version_layout.setContentsMargins(10, 6, 10, 6)
-        version_layout.setSpacing(4)
-
-        version_help_row = QHBoxLayout()
-        version_help_row.setContentsMargins(0, 0, 0, 0)
-        version_help_row.setSpacing(8)
-        self.version_picker_help_label = QLabel(
-            "系統將自動載入最新核驗版本；亦可從下方選單切換歷史版本。"
-        )
-        self.version_picker_help_label.setObjectName("industryThemeVersionPickerHelp")
-        self.version_picker_help_label.setWordWrap(True)
-        self.version_picker_help_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary}; border: none;")
-        self.version_picker_help_label.hide()
-        self.version_loaded_badge = StatusBadge("版本：未載入", "off")
-        self.version_loaded_badge.setObjectName("industryThemeVersionLoadedBadge")
-        self.version_loaded_badge.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
-        )
-        self.page_header.actions_layout.addWidget(self.version_loaded_badge)
-        version_help_row.addWidget(self.version_picker_help_label, 1)
-        version_layout.addLayout(version_help_row)
-
-        version_controls = QHBoxLayout()
-        version_controls.setSpacing(6)
-        self.catalog_version_combo = QComboBox()
-        self.catalog_version_combo.setObjectName("industryThemeSavedVersionCombo")
-        self.catalog_version_combo.setAccessibleName("已驗證的題材研究版本")
-        self.catalog_version_combo.addItem("正在讀取已保存版本…", None)
-        self.catalog_version_combo.currentIndexChanged.connect(self._update_controls)
-        self.catalog_version_combo.setMinimumWidth(0)
-        self.catalog_version_combo.setMinimumContentsLength(14)
-        self.catalog_version_combo.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.catalog_version_combo.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
-        version_controls.addWidget(self.catalog_version_combo, 1)
-        self.open_snapshot_button = QPushButton("載入所選版本")
-        self.open_snapshot_button.setObjectName("industryThemeOpenSnapshotButton")
-        self.open_snapshot_button.setAccessibleName("載入清單中所選題材版本")
-        self.open_snapshot_button.clicked.connect(self._load_selected_catalog_version)
-        version_controls.addWidget(self.open_snapshot_button)
-
-        self.build_latest_snapshot_button = QPushButton("更新最新快照")
-        self.build_latest_snapshot_button.setObjectName("industryThemeBuildLatestButton")
-        self.build_latest_snapshot_button.setAccessibleName("依最新行情產生並載入題材快照")
-        self.build_latest_snapshot_button.setProperty("variant", "secondary")
-        self.build_latest_snapshot_button.setToolTip(
-            "依目前資料庫最新行情重新產生並載入最新題材研究快照。"
-        )
-        self.build_latest_snapshot_button.clicked.connect(self.build_latest_snapshot)
-        self.build_latest_snapshot_button.setVisible(self._build_latest_snapshot_callback is not None)
-        version_controls.addWidget(self.build_latest_snapshot_button)
-
-        self.latest_snapshot_button = QPushButton("載入最新可讀版本")
-        self.latest_snapshot_button.setObjectName("industryThemeLoadLatestButton")
-        self.latest_snapshot_button.setAccessibleName("載入最新可讀價量題材版本")
-        self.latest_snapshot_button.setToolTip(
-            "依資料日與保存時間載入版本庫中最新且完整通過既有 reader 的 price-v1。"
-        )
-        self.latest_snapshot_button.clicked.connect(self.load_latest_snapshot)
-        self.version_more_button = create_more_actions_button(
-            "展開或收合版本庫位置、載入最新可讀、更新清單、清除研究與核驗狀態",
-            object_name="industryThemeVersionMoreButton",
-            accessible_name="展開或收合題材版本更多操作",
-            parent=self.version_group,
-        )
-        version_controls.addWidget(self.version_more_button)
-        version_layout.addLayout(version_controls)
-
-        self.version_more_drawer = QWidget(self.version_group)
-        self.version_more_drawer.setObjectName("industryThemeVersionMoreDrawer")
-        drawer_layout = QVBoxLayout(self.version_more_drawer)
-        drawer_layout.setContentsMargins(0, 4, 0, 0)
-        drawer_layout.setSpacing(4)
-
-        version_actions = QHBoxLayout()
-        version_actions.setSpacing(6)
-        self.latest_snapshot_button.setToolTip(
-            "進階捷徑：跳過手動挑選，載入版本庫中資料日最新且通過既有 reader 的 price-v1。"
-        )
-        version_actions.addWidget(self.latest_snapshot_button)
-        self.refresh_catalog_button = QPushButton("更新清單")
-        self.refresh_catalog_button.setObjectName("industryThemeRefreshCatalogButton")
-        self.refresh_catalog_button.setAccessibleName("重新掃描題材已保存版本")
-        self.refresh_catalog_button.clicked.connect(self.refresh_catalog_versions)
-        version_actions.addWidget(self.refresh_catalog_button)
-
-        self.choose_catalog_root_button = QPushButton("更換版本庫位置…")
-        self.choose_catalog_root_button.setObjectName("industryThemeChooseCatalogRootButton")
-        self.choose_catalog_root_button.setAccessibleName("更換本機題材版本庫位置")
-        self.choose_catalog_root_button.setToolTip(
-            "一般情況使用預設版本庫；只有版本檔存放在其他位置時才需要更換。"
-        )
-        self.choose_catalog_root_button.clicked.connect(self._choose_catalog_root)
-        version_actions.addWidget(self.choose_catalog_root_button)
-
-        self.clear_research_button = QPushButton("清除研究")
-        self.clear_research_button.setObjectName("industryThemeClearResearchButton")
-        self.clear_research_button.setAccessibleName("清除目前題材研究")
-        self.clear_research_button.setToolTip(
-            "只清除此頁目前顯示版本並停止讀取；未保存草稿會在確認後清除，"
-            "已保存筆記與來源檔案不會刪除。"
-        )
-        self.clear_research_button.clicked.connect(self.clear_research)
-        version_actions.addWidget(self.clear_research_button)
-        version_actions.addStretch(1)
-        drawer_layout.addLayout(version_actions)
-
-        version_location = QHBoxLayout()
-        version_location.setSpacing(6)
-        version_location.addWidget(QLabel("版本庫"))
-        self.catalog_root_label = QLabel("尚未設定")
-        self.catalog_root_label.setObjectName("industryThemeCatalogRootPath")
-        self.catalog_root_label.setAccessibleName("題材版本庫位置")
-        self.catalog_root_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.catalog_root_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        self.catalog_root_label.setWordWrap(True)
-        self.catalog_root_label.setMinimumWidth(0)
-        version_location.addWidget(self.catalog_root_label, 1)
-        drawer_layout.addLayout(version_location)
-
-        self.catalog_list_status_label = QLabel("版本清單尚未載入。")
-        self.catalog_list_status_label.setObjectName("industryThemeCatalogListStatus")
-        self.catalog_list_status_label.setAccessibleName("題材版本清單狀態")
-        self.catalog_list_status_label.setWordWrap(True)
-        self.catalog_list_status_label.setMinimumWidth(0)
-        self.catalog_list_status_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.catalog_list_status_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
-        drawer_layout.addWidget(self.catalog_list_status_label)
-
-        self.status_label = QLabel("尚未載入題材研究版本。")
-        self.status_label.setObjectName("industryThemeStatusLabel")
-        self.status_label.setAccessibleName("題材研究版本讀取狀態")
-        self.status_label.setWordWrap(True)
-        self.status_label.setMinimumWidth(0)
-        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.status_label.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
-        drawer_layout.addWidget(self.status_label)
-
-        self.version_more_drawer.setVisible(False)
-        self.version_more_button.toggled.connect(self.version_more_drawer.setVisible)
-        version_layout.addWidget(self.version_more_drawer)
-        self.empty_version_status = QLabel("尚未載入題材研究版本。")
-        self.empty_version_status.setObjectName("industryThemeEmptyVersionStatus")
-        self.empty_version_status.setAccessibleName("題材版本選擇狀態")
-        self.empty_version_status.setTextFormat(Qt.TextFormat.PlainText)
-        self.empty_version_status.setWordWrap(True)
-        self.empty_version_status.setStyleSheet(f"color: {MIDNIGHT_ANALYST.text_secondary};")
-        empty_catalog_row = QHBoxLayout()
-        empty_catalog_row.setSpacing(8)
-        empty_catalog_row.addWidget(self.empty_version_status, 1)
-        self.empty_catalog_action_button = QPushButton("選擇題材版本庫資料夾…")
-        self.empty_catalog_action_button.setObjectName(
-            "industryThemeEmptyCatalogChooseRoot"
-        )
-        self.empty_catalog_action_button.setAccessibleName(
-            "選擇題材版本庫資料夾並重新掃描"
-        )
-        self.empty_catalog_action_button.setToolTip(
-            "版本庫不存在或沒有可讀版本時，選擇存放已保存題材版本的資料夾。"
-            "選取後仍須明選版本並按「載入所選版本」。"
-        )
-        self.empty_catalog_action_button.clicked.connect(self._choose_catalog_root)
-        empty_catalog_row.addWidget(self.empty_catalog_action_button, 0)
-        version_layout.addLayout(empty_catalog_row)
+        self.version_group = version_panel.version_group
+        self.version_picker_help_label = version_panel.version_picker_help_label
+        self.version_loaded_badge = version_panel.version_loaded_badge
+        self.catalog_version_combo = version_panel.catalog_version_combo
+        self.open_snapshot_button = version_panel.open_snapshot_button
+        self.build_latest_snapshot_button = version_panel.build_latest_snapshot_button
+        self.latest_snapshot_button = version_panel.latest_snapshot_button
+        self.version_more_button = version_panel.version_more_button
+        self.version_more_drawer = version_panel.version_more_drawer
+        self.refresh_catalog_button = version_panel.refresh_catalog_button
+        self.choose_catalog_root_button = version_panel.choose_catalog_root_button
+        self.clear_research_button = version_panel.clear_research_button
+        self.catalog_root_label = version_panel.catalog_root_label
+        self.catalog_list_status_label = version_panel.catalog_list_status_label
+        self.status_label = version_panel.status_label
+        self.empty_version_status = version_panel.empty_version_status
+        self.empty_catalog_action_button = version_panel.empty_catalog_action_button
         scroll_container_layout.addWidget(self.version_group)
 
         self.loading_bar = QProgressBar(self.scroll_container)
@@ -516,111 +378,23 @@ class IndustryThemeMapView(QWidget):
         self._attached_notes_panel: QWidget | None = None
         self._heatmap_metric = "return"
 
-        self.section_quick_nav_bar = QFrame(self.scroll_container)
-        self.section_quick_nav_bar.setObjectName("industryThemeSectionQuickNav")
-        self.section_quick_nav_bar.setStyleSheet(
-            f"QFrame#industryThemeSectionQuickNav {{ background: {MIDNIGHT_ANALYST.surface_1}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 8px; }}"
-        )
-        quick_nav_outer = QVBoxLayout(self.section_quick_nav_bar)
-        quick_nav_outer.setContentsMargins(10, 6, 10, 6)
-        quick_nav_outer.setSpacing(6)
-
-        quick_nav_layout = QHBoxLayout()
-        quick_nav_layout.setContentsMargins(0, 0, 0, 0)
-        quick_nav_layout.setSpacing(6)
-        self.quick_nav_browse_button = QPushButton("盤面熱力", self.section_quick_nav_bar)
-        self.quick_nav_browse_button.setObjectName("industryThemeQuickNavBrowse")
-        self.quick_nav_browse_button.clicked.connect(
-            lambda: self._on_quick_nav_clicked("radar")
-        )
-        self.quick_nav_members_button = QPushButton("題材深挖", self.section_quick_nav_bar)
-        self.quick_nav_members_button.setObjectName("industryThemeQuickNavMembers")
-        self.quick_nav_members_button.clicked.connect(
-            lambda: self._on_quick_nav_clicked("detail")
-        )
-        self.quick_nav_ranking_button = QPushButton("輪動與排行", self.section_quick_nav_bar)
-        self.quick_nav_ranking_button.setObjectName("industryThemeQuickNavRanking")
-        self.quick_nav_ranking_button.clicked.connect(
-            lambda: self._on_quick_nav_clicked("rotation")
-        )
-        self.quick_nav_audit_button = QPushButton("比較與稽核", self.section_quick_nav_bar)
-        self.quick_nav_audit_button.setObjectName("industryThemeQuickNavAudit")
-        self.quick_nav_audit_button.clicked.connect(
-            lambda: self._on_quick_nav_clicked("audit")
-        )
-        self._quick_nav_group = QButtonGroup(self.section_quick_nav_bar)
-        self._quick_nav_group.setExclusive(True)
-        self._focus_nav_buttons: dict[str, QPushButton] = {
-            "radar": self.quick_nav_browse_button,
-            "detail": self.quick_nav_members_button,
-            "rotation": self.quick_nav_ranking_button,
-            "audit": self.quick_nav_audit_button,
-        }
-        for btn in (
-            self.quick_nav_browse_button,
-            self.quick_nav_members_button,
-            self.quick_nav_ranking_button,
-            self.quick_nav_audit_button,
-        ):
-            btn.setCheckable(True)
-            btn.setStyleSheet(
-                f"QPushButton {{ padding: 5px 12px; border-radius: 7px; font-size: 13px; "
-                f"background: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_secondary}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; }}"
-                f"QPushButton:hover {{ color: {MIDNIGHT_ANALYST.text_primary}; border-color: {MIDNIGHT_ANALYST.accent}; }}"
-                f"QPushButton:checked {{ background: {MIDNIGHT_ANALYST.table_selected}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.accent}; color: {MIDNIGHT_ANALYST.accent_hover}; font-weight: 700; }}"
-            )
-            self._quick_nav_group.addButton(btn)
-        self.quick_nav_browse_button.setChecked(True)
-        quick_nav_layout.addWidget(self.quick_nav_browse_button)
-        quick_nav_layout.addWidget(self.quick_nav_members_button)
-        quick_nav_layout.addWidget(self.quick_nav_ranking_button)
-        quick_nav_layout.addWidget(self.quick_nav_audit_button)
-        quick_nav_layout.addStretch(1)
-
-        # 常駐單一萬用反查框（搜題材關鍵字或 4 碼股票代號反查所屬題材）
-        self.unified_search_input = QLineEdit(self.section_quick_nav_bar)
-        self.unified_search_input.setObjectName("industryThemeUnifiedSearch")
-        self.unified_search_input.setAccessibleName("統一搜尋題材或輸入股票代號反查所屬題材")
-        self.unified_search_input.setPlaceholderText("搜題材或 4 碼股號反查…")
-        self.unified_search_input.setClearButtonEnabled(True)
-        self.unified_search_input.setMinimumWidth(0)
-        self.unified_search_input.setMaximumWidth(260)
-        self.unified_search_input.setStyleSheet(
-            f"QLineEdit {{ padding: 4px 9px; border-radius: 6px; font-size: 11.5px; "
-            f"background: {MIDNIGHT_ANALYST.surface_2}; border: 1px solid {MIDNIGHT_ANALYST.border}; "
-            f"color: {MIDNIGHT_ANALYST.text_primary}; }}"
-            f"QLineEdit:focus {{ border-color: {MIDNIGHT_ANALYST.accent}; }}"
-        )
-        self.unified_search_input.textChanged.connect(self._on_unified_search_changed)
-        quick_nav_layout.addWidget(self.unified_search_input)
-
-        # 精簡資料品質與研究邊界徽章（取代散落多處的重複警語）
-        self.quality_boundary_badge = QLabel("未載入版本｜非 PIT 研究", self.section_quick_nav_bar)
-        self.quality_boundary_badge.setObjectName("industryThemeQualityBoundaryBadge")
-        self.quality_boundary_badge.setToolTip(
-            "本機目前研究版本；不代表官方來源接受或歷史 PIT。缺值不補零，排行僅納完整覆蓋題材。"
-        )
-        self.quality_boundary_badge.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; background: {MIDNIGHT_ANALYST.surface_2}; "
-            f"border: 1px solid {MIDNIGHT_ANALYST.border}; border-radius: 10px; "
-            "padding: 3px 9px; font-size: 11px; font-weight: 600;"
-        )
-        quick_nav_layout.addWidget(self.quality_boundary_badge)
-        quick_nav_outer.addLayout(quick_nav_layout)
-
-        # 萬用反查即時匹配結果膠囊列（有輸入時自動展開，點擊直達題材／成員）
-        self.unified_search_results_bar = QWidget(self.section_quick_nav_bar)
-        self.unified_search_results_bar.setObjectName("industryThemeUnifiedSearchResults")
-        self.unified_search_results_layout = QHBoxLayout(self.unified_search_results_bar)
-        self.unified_search_results_layout.setContentsMargins(0, 0, 0, 0)
-        self.unified_search_results_layout.setSpacing(6)
-        self.unified_search_results_bar.hide()
-        quick_nav_outer.addWidget(self.unified_search_results_bar)
-        self._unified_search_buttons: list[QPushButton] = []
-
+        panel = build_quick_navigation(self.scroll_container, SimpleNamespace(
+            _on_quick_nav_clicked=self._on_quick_nav_clicked,
+            _on_unified_search_changed=self._on_unified_search_changed,
+        ))
+        self.section_quick_nav_bar = panel.section_quick_nav_bar
+        quick_nav_layout = panel.quick_nav_layout
+        self.quick_nav_browse_button = panel.quick_nav_browse_button
+        self.quick_nav_members_button = panel.quick_nav_members_button
+        self.quick_nav_ranking_button = panel.quick_nav_ranking_button
+        self.quick_nav_audit_button = panel.quick_nav_audit_button
+        self._quick_nav_group = panel._quick_nav_group
+        self._focus_nav_buttons = panel._focus_nav_buttons
+        self.unified_search_input = panel.unified_search_input
+        self.quality_boundary_badge = panel.quality_boundary_badge
+        self.unified_search_results_bar = panel.unified_search_results_bar
+        self.unified_search_results_layout = panel.unified_search_results_layout
+        self._unified_search_buttons = panel._unified_search_buttons
         scroll_container_layout.addWidget(self.section_quick_nav_bar)
 
         # 「② 題材深挖」專注視角的頂部連貫麵包屑條（可一鍵返回盤面熱力）
@@ -681,98 +455,23 @@ class IndustryThemeMapView(QWidget):
         self.overview_toggle.toggled.connect(self._toggle_overview)
         self.overview_label.setVisible(False)
 
-        self.comparison_toggle = QPushButton("雙版本題材原值比較（展開）")
-        self.comparison_toggle.setObjectName("industryThemeComparisonToggle")
-        self.comparison_toggle.setCheckable(True)
-        self.comparison_toggle.setAccessibleName("展開或收合雙版本題材原值比較")
-        self.comparison_toggle.toggled.connect(self._toggle_comparison)
-        self.comparison_group = QGroupBox("雙版本題材原值並列（非跨期績效）")
-        self.comparison_group.setObjectName("industryThemeTwoVersionComparison")
-        self.comparison_group.setVisible(False)
-        comparison_layout = QVBoxLayout(self.comparison_group)
-        comparison_note = QLabel(
-            "請各自明選兩個本機 manifest；兩份檔案會分別經既有 reader 驗讀。"
-            "讀取後再選鏈與題材，並列原值與各自身份／日期／映射／來源／覆蓋。"
-            "缺列、部分覆蓋或缺值顯示「未知」；成員可能不同，不計算差額、排名或績效。"
-        )
-        comparison_note.setWordWrap(True)
-        comparison_note.setTextFormat(Qt.TextFormat.PlainText)
-        comparison_layout.addWidget(comparison_note)
-        comparison_buttons = QHBoxLayout()
-        self.comparison_choose_button = QPushButton("選擇兩個 manifest 並讀取…")
-        self.comparison_choose_button.setObjectName("industryThemeChooseTwoVersions")
-        self.comparison_choose_button.clicked.connect(self._choose_comparison_snapshots)
-        comparison_buttons.addWidget(self.comparison_choose_button)
-        self.comparison_load_button = QPushButton("重新讀取所選兩版")
-        self.comparison_load_button.setObjectName("industryThemeLoadTwoVersions")
-        self.comparison_load_button.clicked.connect(self._load_comparison_snapshots)
-        comparison_buttons.addWidget(self.comparison_load_button)
-        comparison_buttons.addStretch(1)
-        comparison_layout.addLayout(comparison_buttons)
-        self.comparison_status = QLabel("尚未明選雙版本。")
-        self.comparison_status.setWordWrap(True)
-        self.comparison_status.setTextFormat(Qt.TextFormat.PlainText)
-        comparison_layout.addWidget(self.comparison_status)
-        choice_row = QHBoxLayout()
-        self.comparison_chain_filter = QComboBox()
-        self.comparison_chain_filter.setAccessibleName("雙版本比較產業鏈")
-        self.comparison_theme_filter = QComboBox()
-        self.comparison_theme_filter.setAccessibleName("雙版本比較題材")
-        self.comparison_chain_filter.currentIndexChanged.connect(self._populate_comparison_theme_filter)
-        self.comparison_theme_filter.currentIndexChanged.connect(self._render_comparison)
-        choice_row.addWidget(QLabel("鏈"))
-        choice_row.addWidget(self.comparison_chain_filter, 1)
-        choice_row.addWidget(QLabel("題材"))
-        choice_row.addWidget(self.comparison_theme_filter, 1)
-        comparison_layout.addLayout(choice_row)
-        comparison_columns = QHBoxLayout()
-        self.comparison_version_labels: list[QLabel] = []
-        self.comparison_coverage_bars: list[QProgressBar] = []
-        self.comparison_coverage_status_labels: list[QLabel] = []
-        for index in range(2):
-            column = QWidget(self.comparison_group)
-            column_layout = QVBoxLayout(column)
-            column_layout.setContentsMargins(0, 0, 0, 0)
-            column_layout.setSpacing(4)
-            coverage_bar = QProgressBar(column)
-            coverage_bar.setObjectName(f"industryThemeComparisonCoverage{index + 1}")
-            coverage_bar.setAccessibleName(f"雙版本第{index + 1}版報酬資料覆蓋")
-            coverage_bar.setAccessibleDescription("尚未選擇題材")
-            coverage_bar.setTextVisible(True)
-            coverage_bar.setFixedHeight(18)
-            coverage_bar.setVisible(False)
-            coverage_bar.setStyleSheet(
-                f"QProgressBar {{ border: 1px solid {MIDNIGHT_ANALYST.border}; "
-                f"background-color: {MIDNIGHT_ANALYST.surface_2}; color: {MIDNIGHT_ANALYST.text_primary}; "
-                "text-align: center; padding: 0px; } "
-                f"QProgressBar::chunk {{ background-color: {MIDNIGHT_ANALYST.accent}; }}"
-            )
-            coverage_status = QLabel("")
-            coverage_status.setObjectName(f"industryThemeComparisonCoverageStatus{index + 1}")
-            coverage_status.setAccessibleName(f"雙版本第{index + 1}版報酬資料覆蓋狀態")
-            coverage_status.setTextFormat(Qt.TextFormat.PlainText)
-            coverage_status.setFixedHeight(18)
-            coverage_status.setVisible(False)
-            self.comparison_coverage_bars.append(coverage_bar)
-            self.comparison_coverage_status_labels.append(coverage_status)
-            column_layout.addWidget(coverage_bar)
-            column_layout.addWidget(coverage_status)
-            label = QLabel("尚未讀取版本。")
-            label.setObjectName(f"industryThemeComparisonVersion{index + 1}")
-            label.setAccessibleName(f"雙版本第{index + 1}版原值與來源脈絡")
-            label.setWordWrap(True)
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            label.setMinimumHeight(238)
-            label.setStyleSheet(
-                f"background-color: {MIDNIGHT_ANALYST.surface_2}; "
-                f"border: 1px solid {MIDNIGHT_ANALYST.border}; padding: 8px;"
-            )
-            self.comparison_version_labels.append(label)
-            column_layout.addWidget(label, 1)
-            comparison_columns.addWidget(column, 1)
-        comparison_layout.addLayout(comparison_columns)
+        panel = build_comparison_widgets(self.scroll_container, SimpleNamespace(
+            _choose_comparison_snapshots=self._choose_comparison_snapshots,
+            _load_comparison_snapshots=self._load_comparison_snapshots,
+            _populate_comparison_theme_filter=self._populate_comparison_theme_filter,
+            _render_comparison=self._render_comparison,
+            _toggle_comparison=self._toggle_comparison,
+        ))
+        self.comparison_toggle = panel.comparison_toggle
+        self.comparison_group = panel.comparison_group
+        self.comparison_choose_button = panel.comparison_choose_button
+        self.comparison_load_button = panel.comparison_load_button
+        self.comparison_status = panel.comparison_status
+        self.comparison_chain_filter = panel.comparison_chain_filter
+        self.comparison_theme_filter = panel.comparison_theme_filter
+        self.comparison_version_labels = panel.comparison_version_labels
+        self.comparison_coverage_bars = panel.comparison_coverage_bars
+        self.comparison_coverage_status_labels = panel.comparison_coverage_status_labels
         content_layout.addWidget(self.comparison_group)
 
         self.summary_group = QGroupBox("所選版本與限制")
@@ -785,124 +484,21 @@ class IndustryThemeMapView(QWidget):
         self.summary_label.setTextFormat(Qt.TextFormat.PlainText)
         summary_layout.addWidget(self.summary_label)
 
-        self.observations_group = QGroupBox("步驟 3A｜全市場完整覆蓋觀察重點（跨題材對照）")
-        observations_layout = QVBoxLayout(self.observations_group)
-        self.observations_guide_label = QLabel(
-            "全市場橫向比較（不限上方選定題材）：匯總五個維度的單日領先／落後代表，可對照下方排行挑選感興趣的題材。"
-        )
-        self.observations_guide_label.setWordWrap(True)
-        self.observations_guide_label.setStyleSheet(
-            f"color: {MIDNIGHT_ANALYST.text_secondary}; font-size: 11px;"
-        )
-        observations_layout.addWidget(self.observations_guide_label)
-        self.observation_cards_layout = QGridLayout()
-        observations_layout.addLayout(self.observation_cards_layout)
-        self.observation_missing_label = QLabel("尚未載入題材觀察值。")
-        self.observation_missing_label.setWordWrap(True)
-        observations_layout.addWidget(self.observation_missing_label)
-        self.observation_cards: dict[str, QGroupBox] = {}
-        observations_layout.setSpacing(8)
-        self.leader_card_topics: dict[str, QLabel] = {}
-        self.leader_card_values: dict[str, QLabel] = {}
-        self.leader_card_coverages: dict[str, QLabel] = {}
-        self.leader_card_breadth_labels: dict[str, QLabel] = {}
-        self.leader_card_breadth_bars: dict[str, QWidget] = {}
-        self.leader_card_breadth_segments: dict[str, tuple[QFrame, QFrame, QFrame]] = {}
-        self.leader_card_institutional_labels: dict[str, QLabel] = {}
-        self.leader_card_institutional_bars: dict[str, QWidget] = {}
-        self.leader_card_institutional_segments: dict[str, tuple[QFrame, QFrame, QFrame]] = {}
-        card_titles = (
-            ("return", "領先題材｜平均日漲幅"),
-            ("return_laggard", "落後題材｜平均日漲幅"),
-            ("turnover", "較高成交金額"),
-            ("institutional", "法人淨流向"),
-            ("volume", "五日量能"),
-        )
-        for key, title in card_titles:
-            card = QGroupBox(title)
-            card_layout = QVBoxLayout(card)
-            topic_label = QLabel("尚未載入")
-            topic_label.setAccessibleName(f"{title}觀察題材")
-            topic_label.setWordWrap(True)
-            value_label = QLabel("資料不足")
-            value_label.setAccessibleName(f"{title}觀察值")
-            value_label.setWordWrap(True)
-            value_label.setStyleSheet(
-                f"color: {MIDNIGHT_ANALYST.text_primary}; font-size: 15px; font-weight: 600;"
-            )
-            coverage_label = QLabel("尚未載入")
-            coverage_label.setAccessibleName(f"{title}欄位覆蓋")
-            coverage_label.setWordWrap(True)
-            card_layout.addWidget(topic_label)
-            card_layout.addWidget(value_label)
-            if key in {"return", "return_laggard"}:
-                breadth_label = QLabel("題材成員漲跌：尚未載入")
-                breadth_label.setAccessibleName(f"{title}題材成員漲跌分布")
-                breadth_label.setWordWrap(True)
-                bar = QWidget(card)
-                bar.setAccessibleName(f"{title}題材成員漲跌比例圖")
-                bar_layout = QHBoxLayout(bar)
-                bar_layout.setContentsMargins(0, 0, 0, 0)
-                bar_layout.setSpacing(2)
-                segments = []
-                for name, color in (
-                    ("上漲成員", MIDNIGHT_ANALYST.market_up),
-                    ("下跌成員", MIDNIGHT_ANALYST.market_down),
-                    ("平盤成員", MIDNIGHT_ANALYST.market_flat),
-                ):
-                    segment = QFrame(bar)
-                    segment.setAccessibleName(name)
-                    segment.setMinimumHeight(8)
-                    segment.setMaximumHeight(8)
-                    segment.setStyleSheet(
-                        f"background-color: {color}; border-radius: 4px;"
-                    )
-                    segment.hide()
-                    bar_layout.addWidget(segment, 0)
-                    segments.append(segment)
-                card_layout.addWidget(breadth_label)
-                card_layout.addWidget(bar)
-                self.leader_card_breadth_labels[key] = breadth_label
-                self.leader_card_breadth_bars[key] = bar
-                self.leader_card_breadth_segments[key] = tuple(segments)
-                institutional_label = QLabel("題材成員法人淨額：尚未載入")
-                institutional_label.setAccessibleName(f"{title}題材成員法人淨額分布")
-                institutional_label.setWordWrap(True)
-                institutional_bar = QWidget(card)
-                institutional_bar.setAccessibleName(f"{title}題材成員法人淨額比例圖")
-                institutional_bar_layout = QHBoxLayout(institutional_bar)
-                institutional_bar_layout.setContentsMargins(0, 0, 0, 0)
-                institutional_bar_layout.setSpacing(2)
-                institutional_segments = []
-                for name, color in (
-                    ("法人淨買超成員", MIDNIGHT_ANALYST.market_up),
-                    ("法人淨賣超成員", MIDNIGHT_ANALYST.market_down),
-                    ("法人淨額持平成員", MIDNIGHT_ANALYST.market_flat),
-                ):
-                    segment = QFrame(institutional_bar)
-                    segment.setAccessibleName(name)
-                    segment.setMinimumHeight(8)
-                    segment.setMaximumHeight(8)
-                    segment.setStyleSheet(
-                        f"background-color: {color}; border-radius: 4px;"
-                    )
-                    segment.hide()
-                    institutional_bar_layout.addWidget(segment, 0)
-                    institutional_segments.append(segment)
-                card_layout.addWidget(institutional_label)
-                card_layout.addWidget(institutional_bar)
-                self.leader_card_institutional_labels[key] = institutional_label
-                self.leader_card_institutional_bars[key] = institutional_bar
-                self.leader_card_institutional_segments[key] = tuple(
-                    institutional_segments
-                )
-            card_layout.addWidget(coverage_label)
-            self.observation_cards[key] = card
-            self.observation_cards_layout.addWidget(card, 0, len(self.observation_cards) - 1)
-            card.hide()
-            self.leader_card_topics[key] = topic_label
-            self.leader_card_values[key] = value_label
-            self.leader_card_coverages[key] = coverage_label
+        observation_panel = build_observation_cards()
+        self.observations_group = observation_panel.observations_group
+        self.observations_guide_label = observation_panel.observations_guide_label
+        self.observation_cards_layout = observation_panel.observation_cards_layout
+        self.observation_missing_label = observation_panel.observation_missing_label
+        self.observation_cards = observation_panel.observation_cards
+        self.leader_card_topics = observation_panel.leader_card_topics
+        self.leader_card_values = observation_panel.leader_card_values
+        self.leader_card_coverages = observation_panel.leader_card_coverages
+        self.leader_card_breadth_labels = observation_panel.leader_card_breadth_labels
+        self.leader_card_breadth_bars = observation_panel.leader_card_breadth_bars
+        self.leader_card_breadth_segments = observation_panel.leader_card_breadth_segments
+        self.leader_card_institutional_labels = observation_panel.leader_card_institutional_labels
+        self.leader_card_institutional_bars = observation_panel.leader_card_institutional_bars
+        self.leader_card_institutional_segments = observation_panel.leader_card_institutional_segments
         content_layout.addWidget(self.observations_group)
         # 使用者先看方向、數值和成員分母；版本來源細節仍保留在下方摘要。
         content_layout.removeWidget(self.observations_group)
@@ -2934,33 +2530,13 @@ class IndustryThemeMapView(QWidget):
             self._update_controls()
             return
 
-        mapping_items = sorted(
-            self._mapping_by_theme_stock.items(),
-            key=lambda item: (
-                item[0][2],
-                item[0][0].casefold(),
-                item[0][1].casefold(),
-            ),
-        )
-        if normalized.isnumeric():
-            if not normalized.isascii() or not normalized.isdigit() or len(normalized) != 4:
-                self.stock_lookup_status_label.setText(
-                    "股票代號請輸入完整四碼半形數字；不做代號模糊比對。"
-                )
-                self._update_controls()
-                return
-            matches = [
-                (key, mapping_row)
-                for key, mapping_row in mapping_items
-                if key[2] == normalized
-            ]
-        else:
-            needle = normalized.casefold()
-            matches = []
-            for key, mapping_row in mapping_items:
-                name = getattr(mapping_row, "stock_name", None)
-                if type(name) is str and name.strip() and needle in name.casefold():
-                    matches.append((key, mapping_row))
+        matches, invalid_code = search_stock_mappings(self._mapping_by_theme_stock, normalized)
+        if invalid_code:
+            self.stock_lookup_status_label.setText(
+                "股票代號請輸入完整四碼半形數字；不做代號模糊比對。"
+            )
+            self._update_controls()
+            return
 
         if not matches:
             self.stock_lookup_status_label.setText(
@@ -3928,44 +3504,9 @@ class IndustryThemeMapView(QWidget):
         ]
         metric = self._heatmap_metric
 
-        def _metric_value(r) -> tuple[bool, Decimal | None]:
-            cov = r.coverage
-            if cov.members <= 0:
-                return False, None
-            if metric == "turnover":
-                val = r.turnover_twd if cov.turnover == cov.members else None
-                return (val is not None and val.is_finite()), val
-            if metric == "institutional":
-                raw = getattr(r, "institutional_net_shares", None)
-                val = Decimal(raw) if (cov.institutional_shares == cov.members and raw is not None) else None
-                return (val is not None and val.is_finite()), val
-            val = r.mean_return_pct if cov.returns == cov.members else None
-            return (val is not None and val.is_finite()), val
-
-        def _sort_key(r) -> tuple[int, Decimal, str, str]:
-            full, val = _metric_value(r)
-            if full and val is not None:
-                return (0, -val, r.chain_name, r.theme_name)
-            return (1, Decimal(0), r.chain_name, r.theme_name)
-
-        rows.sort(key=_sort_key)
-        complete = sum(_sort_key(row)[0] == 0 for row in rows)
-        # 每頁先排列較高的九項，再排列較低的九項；缺值留在最後。
-        ordered = []
-        low, high = 0, complete
-        while low < high:
-            top_end = min(low + 9, high)
-            bottom_start = max(top_end, high - 9)
-            ordered.extend(rows[low:top_end])
-            ordered.extend(rows[bottom_start:high])
-            low, high = top_end, bottom_start
-        ordered.extend(rows[complete:])
+        ordered, max_turn = order_heatmap_rows(rows, metric)
         pager_prefix = "每頁高值在前、低值在後"
 
-        max_turn = max(
-            (r.turnover_twd for r in rows if r.coverage.members > 0 and r.coverage.turnover == r.coverage.members and r.turnover_twd is not None and r.turnover_twd.is_finite()),
-            default=Decimal(0),
-        )
         page_size = 18
         pages = max(1, (len(rows) + page_size - 1) // page_size)
         self._heatmap_page = min(max(page, 0), pages - 1)
@@ -3992,7 +3533,7 @@ class IndustryThemeMapView(QWidget):
             if cov.members <= 0 or cov.institutional_shares != cov.members:
                 inst_str = "法人未齊"
 
-            full_m, m_val = _metric_value(row)
+            full_m, m_val = heatmap_metric_value(row, metric)
             if metric == "turnover":
                 bg, border_col, _txt_col = self._heatmap_turnover_colors(m_val if full_m else None, max_turn)
                 primary_str = turn_str if full_m else "覆蓋不足"
@@ -4006,47 +3547,9 @@ class IndustryThemeMapView(QWidget):
                 primary_str = ret_str
                 secondary_line = f"{row.chain_name}  ·  {turn_str}  ·  {cov.members} 檔"
 
-            tile_text = f"{row.theme_name}　{primary_str}\n{secondary_line}"
-            btn = QPushButton(self.visual_heatmap_host)
-            btn.setAccessibleName(tile_text)
-            tile = QGridLayout(btn)
-            tile.setContentsMargins(10, 6, 10, 6)
-            tile.setSpacing(2)
-            tile.setColumnStretch(0, 1)
-            for line, col, value, size, color in (
-                (0, 0, row.theme_name, 14, MIDNIGHT_ANALYST.text_primary),
-                (0, 1, primary_str, 14, MIDNIGHT_ANALYST.text_primary),
-                (1, 0, secondary_line, 11, MIDNIGHT_ANALYST.text_secondary),
-            ):
-                label = QLabel(value, btn)
-                label.setTextFormat(Qt.TextFormat.PlainText)
-                label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-                label.setStyleSheet(
-                    f"background: transparent; border: none; color: {color}; "
-                    f"font-size: {size}px; font-weight: {500 if line else 700};"
-                )
-                if col == 0:
-                    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-                    label.setWordWrap(True)
-                tile.addWidget(label, line, col, 1, 2 if line else 1)
-            btn.setObjectName("industryThemeVisualHeatmapTile")
-            btn.setMinimumWidth(0)
-            btn.setMinimumHeight(88)
-            btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
-            btn.setProperty("themeChainName", row.chain_name)
-            btn.setProperty("themeName", row.theme_name)
-            btn.setProperty("tileBgColor", bg)
-            btn.setProperty("tileBorderColor", border_col)
-            btn.setToolTip(
-                f"{row.chain_name}／{row.theme_name}\n"
-                f"平均日漲幅：{ret_str}（覆蓋 {cov.returns}/{cov.members}）\n"
-                f"成交金額：{turn_str}（覆蓋 {cov.turnover}/{cov.members}）\n"
-                f"法人淨流：{inst_str}（覆蓋 {cov.institutional_shares}/{cov.members}）"
-            )
-            btn.clicked.connect(
-                lambda _checked=False, cname=row.chain_name, tn=row.theme_name: (
-                    self._select_heatmap_theme(cname, tn)
-                )
+            btn = build_heatmap_tile(
+                self.visual_heatmap_host, row, primary_str, secondary_line,
+                ret_str, turn_str, inst_str, bg, border_col, self._select_heatmap_theme,
             )
             self._visual_heatmap_buttons.append(btn)
         self._sync_visual_heatmap_selection()

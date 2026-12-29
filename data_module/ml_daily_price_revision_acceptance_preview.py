@@ -65,6 +65,8 @@ RECOVERY_INPUT_METADATA_PATHS = {
 
 CONTRACT_SOURCE_PATHS = (
     "data_module/portfolio_ml_dataset_assembler.py",
+    "data_module/portfolio_ml_dataset_models.py",
+    "data_module/portfolio_ml_dataset_label_math.py",
     "ml_module/historical_contracts.py",
     "ml_module/allocation_contracts.py",
     "ml_module/feature_registry.py",
@@ -650,6 +652,8 @@ def build_revision_acceptance_preview(
                 for path in CONTRACT_SOURCE_PATHS
                 if path in {
                     "data_module/portfolio_ml_dataset_assembler.py",
+                    "data_module/portfolio_ml_dataset_models.py",
+                    "data_module/portfolio_ml_dataset_label_math.py",
                     "ml_module/historical_contracts.py",
                     "ml_module/allocation_contracts.py",
                 }

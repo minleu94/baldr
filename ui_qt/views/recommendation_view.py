@@ -99,189 +99,35 @@ from ui_qt.views.recommendation.presenter import (
     ranking_value_label,
     recommendation_item_to_view_row,
 )
+from ui_qt.views.recommendation.widgets import (
+    _RecommendationReasonText as _RecommendationReasonText,
+    _RecommendationResultsTableView as _RecommendationResultsTableView,
+)
+from ui_qt.views.recommendation.screening_display import (
+    _SCREENING_STAGE_DISPLAY_LABELS as _SCREENING_STAGE_DISPLAY_LABELS,
+    _SCREENING_REASON_DISPLAY_LABELS as _SCREENING_REASON_DISPLAY_LABELS,
+    _SCORE_INPUT_DISPLAY_LABELS as _SCORE_INPUT_DISPLAY_LABELS,
+    _screening_warning_display as _screening_warning_display,
+    _screening_code_display as _screening_code_display,
+    _screening_only_result_rows as _screening_only_result_rows,
+    format_execution_elapsed as format_execution_elapsed,
+    recommendation_execution_stage as recommendation_execution_stage,
+)
 from ui_qt.status_vocabulary import status_detail, status_label
 from ui_qt.views.daily_market_research_view import DailyMarketResearchView
 
 
-class _RecommendationReasonText(QTextEdit):
-    """展開後依完整文件高度排版，交外層頁面捲動。"""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._expanded = False
-        self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-        self.document().documentLayout().documentSizeChanged.connect(self._sync_height)
-
-    def set_expanded(self, expanded: bool) -> None:
-        self._expanded = expanded
-        # 若 Native 字型或父版面限制高度，仍可捲到文件末尾。
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self._sync_height()
-
-    def _sync_height(self, *_args: object) -> None:
-        height = max(520, ceil(self.document().size().height()) + 24) if self._expanded else 140
-        if self.minimumHeight() != height:
-            self.setMinimumHeight(height)
-            self.updateGeometry()
-
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        self._sync_height()
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        """展開全文時將閱讀導覽鍵交給外層頁面捲動。"""
-
-        if self._expanded and (
-            self.verticalScrollBar().maximum() == self.verticalScrollBar().minimum()
-        ):
-            key = event.key()
-            modifiers = event.modifiers()
-            action = None
-            if key == Qt.Key.Key_PageDown and modifiers == Qt.KeyboardModifier.NoModifier:
-                action = QAbstractSlider.SliderAction.SliderPageStepAdd
-            elif key == Qt.Key.Key_PageUp and modifiers == Qt.KeyboardModifier.NoModifier:
-                action = QAbstractSlider.SliderAction.SliderPageStepSub
-            elif key == Qt.Key.Key_Home and modifiers in (
-                Qt.KeyboardModifier.NoModifier,
-                Qt.KeyboardModifier.ControlModifier,
-            ):
-                action = QAbstractSlider.SliderAction.SliderToMinimum
-            elif key == Qt.Key.Key_End and modifiers in (
-                Qt.KeyboardModifier.NoModifier,
-                Qt.KeyboardModifier.ControlModifier,
-            ):
-                action = QAbstractSlider.SliderAction.SliderToMaximum
-
-            if action is not None:
-                parent = self.parentWidget()
-                while parent is not None and not isinstance(parent, QScrollArea):
-                    parent = parent.parentWidget()
-                if isinstance(parent, QScrollArea):
-                    outer_bar = parent.verticalScrollBar()
-                    if outer_bar.maximum() > outer_bar.minimum():
-                        outer_bar.triggerAction(action)
-                        event.accept()
-                        return
-
-        # 文字區尚可自行捲動、尚未展開，或找不到外層頁面時，維持 QTextEdit 原行為。
-        super().keyPressEvent(event)
 
 
 _CurrentPageSizeTabWidget = CurrentPageSizeTabWidget
 
 
-_SCREENING_STAGE_DISPLAY_LABELS = {
-    "current_market_status_gate": "官方市場狀態",
-    "strategy_evaluation": "策略條件檢查",
-}
-_SCREENING_REASON_DISPLAY_LABELS = {
-    "official_delisted": "已核驗下市／終止",
-    "liquidity_volume_ratio_below_min": "量能未達本次策略的放量門檻",
-    "fundamental_revenue_yoy_missing": "月營收缺值或缺公告時間",
-    "fundamental_revenue_yoy_below_min": "月營收年增率未達門檻",
-    "valuation_pe_missing": "本益比數據缺失",
-    "valuation_pe_above_max": "本益比高於上限門檻",
-}
-_SCORE_INPUT_DISPLAY_LABELS = {
-    "RSI": "RSI",
-    "MACD": "MACD",
-    "MACD_Signal": "MACD 訊號線",
-    "slowk": "KD 快線",
-    "slowd": "KD 慢線",
-    "ADX": "ADX",
-    "upperband": "布林上軌",
-    "lowerband": "布林下軌",
-    "收盤價": "收盤價",
-}
 
 
-def _screening_warning_display(value: str) -> str:
-    """只在畫面翻譯已知缺值警告，未知內容保留原文。"""
-    prefix = "score_input_missing:"
-    if not value.startswith(prefix):
-        return value
-    raw_fields = value[len(prefix):].split(",")
-    if not raw_fields or any(not field for field in raw_fields):
-        return value
-    labels = [
-        _SCORE_INPUT_DISPLAY_LABELS.get(field, field)
-        if not (field.startswith("MA") and field[2:].isdigit())
-        else field
-        for field in raw_fields
-    ]
-    return "啟用計分指標缺值：" + "、".join(labels)
 
 
-def _screening_code_display(value: str, labels: Mapping[str, str]) -> str:
-    label = labels.get(value)
-    return f"{label}（{value}）" if label else value
 
 
-def _screening_only_result_rows(
-    execution: RecommendationExecution | None,
-) -> list[dict[str, Any]]:
-    """只顯示同次 completed execution 封存且可由 typed evidence 重建的篩選列。"""
-
-    if (
-        type(execution) is not RecommendationExecution
-        or execution.status is not ExecutionStatus.COMPLETED
-        or execution.decision is None
-        or execution.items
-    ):
-        return []
-    events = [
-        event
-        for event in execution.events
-        if event.event_type == LEGACY_NEGATIVE_EVIDENCE_EVENT_TYPE
-    ]
-    if len(events) != 1:
-        return []
-    try:
-        projection = project_canonical_negative_evidence(execution.decision)
-    except (NegativeEvidenceProjectionError, TypeError, ValueError):
-        return []
-    if not projection.screening_matrix:
-        return []
-    event_rows = events[0].details.get("screening_matrix")
-    if not isinstance(event_rows, (tuple, list)):
-        return []
-    try:
-        sealed_rows = tuple(dict(row) for row in event_rows if isinstance(row, Mapping))
-        typed_rows = tuple(dict(row) for row in projection.screening_matrix)
-    except (TypeError, ValueError):
-        return []
-    if len(sealed_rows) != len(event_rows) or sealed_rows != typed_rows:
-        return []
-
-    rows: list[dict[str, Any]] = []
-    for row in typed_rows:
-        reason_codes = row.get("reason_codes")
-        warnings = row.get("warnings")
-        stage = str(row["stage"])
-        reason_codes_display = (
-            "、".join(
-                _screening_code_display(str(code), _SCREENING_REASON_DISPLAY_LABELS)
-                for code in reason_codes
-            )
-            if reason_codes
-            else row["status"]
-        )
-        rows.append(
-            {
-                "證券代號": row["stock_code"],
-                "證券名稱": row["stock_name"],
-                "紀錄類型": "篩選紀錄／未入選",
-                "原篩選狀態": row["status"],
-                "階段": _screening_code_display(stage, _SCREENING_STAGE_DISPLAY_LABELS),
-                "原因代碼": reason_codes_display,
-                "觀測值": row["observed_value"],
-                "要求值": row["required_value"],
-                "證據品質": row["quality"],
-                "備註": "、".join(_screening_warning_display(str(item)) for item in warnings) if warnings else "",
-                "決策日": row["as_of_date"],
-            }
-        )
-    return rows
 
 
 def recommendation_empty_state_message(execution: RecommendationExecution) -> str:
@@ -756,42 +602,8 @@ def _personalization_ack_unavailable_notice(execution: object) -> str:
     return ""
 
 
-def format_execution_elapsed(seconds: float | int | None) -> str:
-    """將背景工作耗時格式化為穩定、可讀的時分秒文字。"""
-
-    try:
-        total_seconds = max(0, int(seconds or 0))
-    except (TypeError, ValueError):
-        total_seconds = 0
-    hours, remainder = divmod(total_seconds, 3600)
-    minutes, seconds_value = divmod(remainder, 60)
-    return f"{hours:02d}:{minutes:02d}:{seconds_value:02d}"
 
 
-def recommendation_execution_stage(
-    message: str,
-    percentage: int | float,
-) -> tuple[str, int, int]:
-    """把既有兩參數進度回呼映射為可量化的四階段顯示。
-
-    服務目前只保證回報百分比與訊息，因此這裡只做 UI 階段投影；不把
-    推薦分數或候選股票數量當成未經服務確認的進度證據。
-    """
-
-    try:
-        progress = max(0, min(100, int(percentage)))
-    except (TypeError, ValueError):
-        progress = 0
-    normalized_message = str(message or "")
-    if progress >= 100 or normalized_message == "分析完成":
-        return "完成", 4, 4
-    if progress >= 90 or "整理" in normalized_message:
-        return "整理推薦結果", 4, 4
-    if progress >= 35 or "規則" in normalized_message:
-        return "執行推薦規則", 3, 4
-    if progress > 10 or "範圍" in normalized_message:
-        return "建立分析範圍", 2, 4
-    return "讀取股票資料", 1, 4
 
 
 class RecommendationView(QWidget):
@@ -5175,63 +4987,3 @@ class RecommendationView(QWidget):
         """關閉事件"""
         if not self.request_cooperative_shutdown():
             event.ignore()
-
-
-class _RecommendationResultsTableView(QTableView):
-    """在空表格原位說明結果區用途，不另佔一段版面。"""
-
-    EMPTY_TITLE = "目前沒有可顯示的列"
-    EMPTY_BODY = (
-        "此處會顯示推薦列或同次篩選紀錄。請先看上方執行／讀回摘要；"
-        "若尚未執行，設定條件後按「執行推薦」。"
-    )
-
-    def has_empty_rows(self) -> bool:
-        model = self.model()
-        return model is None or model.rowCount() == 0
-
-    def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
-        super().paintEvent(event)
-        if not self.has_empty_rows():
-            return
-
-        viewport = self.viewport()
-        if viewport.width() < 80 or viewport.height() < 60:
-            return
-        painter = QPainter(viewport)
-        try:
-            bounds = viewport.rect().adjusted(20, 12, -20, -12)
-            center_y = bounds.center().y()
-            title_font = QFont(self.font())
-            title_font.setBold(True)
-            title_font.setPointSize(max(title_font.pointSize(), 11))
-            painter.setFont(title_font)
-            painter.setPen(QColor(MIDNIGHT_ANALYST.text_primary))
-            painter.drawText(
-                bounds.left(),
-                center_y - 20,
-                bounds.width(),
-                30,
-                Qt.AlignmentFlag.AlignCenter,
-                self.EMPTY_TITLE,
-            )
-            body_font = QFont(self.font())
-            body_font.setPointSize(max(9, body_font.pointSize() - 1))
-            painter.setFont(body_font)
-            painter.setPen(QColor(MIDNIGHT_ANALYST.text_secondary))
-            painter.drawText(
-                bounds.left(),
-                center_y + 8,
-                bounds.width(),
-                52,
-                Qt.AlignmentFlag.AlignHCenter
-                | Qt.AlignmentFlag.AlignTop
-                | Qt.TextFlag.TextWordWrap,
-                self.EMPTY_BODY,
-            )
-        finally:
-            painter.end()
-            return
-        self._responsive_layout_timer.stop()
-        event.accept()
-

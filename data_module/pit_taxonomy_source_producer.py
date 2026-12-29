@@ -480,141 +480,22 @@ def read_pit_taxonomy_capture_attempt(
     *,
     verify_complete: bool = False,
 ) -> dict[str, object]:
-    """唯讀檢查 attempt 的描述檔、已保存 component 與終態；失敗 body 仍可取回。"""
-
-    raw_root = Path(os.path.abspath(str(attempt_root.expanduser())))
-    _assert_no_link_path(raw_root, allow_missing=False)
-    root = raw_root.resolve(strict=True)
-    descriptor_path = root / "attempt_descriptor.json"
-    descriptor_raw = _proof_file_bytes(descriptor_path, "capture attempt descriptor", 1024 * 1024)
-    descriptor = _decode_json_object(descriptor_raw, "capture attempt descriptor")
-    if descriptor.get("schema_version") != PIT_TAXONOMY_CAPTURE_ATTEMPT_SCHEMA_VERSION:
-        raise PITTaxonomySourceError("capture attempt descriptor schema is unsupported")
-    attempt_id = descriptor.get("attempt_id")
-    if root.name != attempt_id or re.fullmatch(r"[0-9a-f]{32}", str(attempt_id)) is None:
-        raise PITTaxonomySourceError("capture attempt id/path mismatch")
-    components_root = root / "components"
-    _assert_no_link_path(components_root, allow_missing=False, confine_to=root)
-    discovered_raw = sorted(components_root.glob("*.raw"))
-    verified_components: list[dict[str, object]] = []
-    aggregate = 0
-    for raw_path in discovered_raw:
-        metadata_path = raw_path.with_suffix(".metadata.json")
-        raw = _proof_file_bytes(raw_path, "capture attempt raw component", PIT_TAXONOMY_MAX_SOURCE_BYTES)
-        metadata_raw = _proof_file_bytes(metadata_path, "capture attempt component metadata", 1024 * 1024)
-        metadata = _decode_json_object(metadata_raw, "capture attempt component metadata")
-        http_metadata = metadata.get("http_metadata")
-        if not isinstance(http_metadata, Mapping):
-            raise PITTaxonomySourceError("capture attempt component HTTP metadata is missing")
-        if metadata.get("source_name") is None:
-            raise PITTaxonomySourceError("capture attempt component source name is missing")
-        if (
-            metadata.get("raw_sha256") != _sha256_bytes(raw)
-            or metadata.get("raw_bytes") != len(raw)
-        ):
-            raise PITTaxonomySourceError("capture attempt raw bytes differ from pinned component metadata")
-        aggregate += len(raw)
-        verified_components.append(
-            {
-                "source_name": metadata["source_name"],
-                "fetched": metadata.get("fetched"),
-                "raw_path": raw_path.relative_to(root).as_posix(),
-                "raw_sha256": _sha256_bytes(raw),
-                "raw_bytes": len(raw),
-                "metadata_path": metadata_path.relative_to(root).as_posix(),
-                "metadata_sha256": _sha256_bytes(metadata_raw),
-                "http_metadata": dict(http_metadata),
-            }
-        )
-    if len(verified_components) > PIT_TAXONOMY_CAPTURE_MAX_COMPONENTS:
-        raise PITTaxonomySourceError("capture attempt component-count limit exceeded")
-    if aggregate > PIT_TAXONOMY_CAPTURE_MAX_TOTAL_RAW_BYTES:
-        raise PITTaxonomySourceError("capture attempt aggregate raw-byte limit exceeded")
-    result_path = root / "capture_result.json"
-    result: dict[str, object] = {
-        "status": "partial_untrusted",
-        "attempt_id": attempt_id,
-        "components": verified_components,
-        "component_count": len(verified_components),
-        "aggregate_raw_bytes": aggregate,
-        "descriptor_sha256": _sha256_bytes(descriptor_raw),
-    }
-    if result_path.is_file():
-        _assert_no_link_path(result_path, allow_missing=False, confine_to=root)
-        result_raw = _proof_file_bytes(
-            result_path, "capture attempt result", 1024 * 1024
-        )
-        result_value = _decode_json_object(result_raw, "capture attempt result")
-        if (
-            result_value.get("schema_version")
-            != PIT_TAXONOMY_CAPTURE_ATTEMPT_SCHEMA_VERSION
-            or result_value.get("attempt_id") != attempt_id
-            or result_value.get("capture_date") != descriptor.get("capture_date")
-            or result_value.get("status") not in {"success", "failed"}
-        ):
-            raise PITTaxonomySourceError("capture attempt result id mismatch")
-        if result_value.get("descriptor_sha256") != result["descriptor_sha256"]:
-            raise PITTaxonomySourceError("capture attempt terminal descriptor hash mismatch")
-        terminal_components = result_value.get("components")
-        observed_component_pins = [
-            {
-                "source_name": item["source_name"],
-                "fetched": item.get("fetched"),
-                "raw_path": item["raw_path"],
-                "raw_sha256": item["raw_sha256"],
-                "raw_bytes": item["raw_bytes"],
-                "metadata_path": item["metadata_path"],
-                "metadata_sha256": item["metadata_sha256"],
-            }
-            for item in verified_components
-        ]
-        if terminal_components != observed_component_pins:
-            raise PITTaxonomySourceError("capture attempt terminal component hashes mismatch")
-        if (
-            result_value.get("components_saved_count") != len(verified_components)
-            or result_value.get("aggregate_raw_bytes") != aggregate
-        ):
-            raise PITTaxonomySourceError("capture attempt terminal component counts mismatch")
-        rejected_value = result_value.get("rejected_components", [])
-        if not isinstance(rejected_value, list) or any(
-            not isinstance(item, Mapping)
-            or not isinstance(item.get("source_name"), str)
-            or not isinstance(item.get("reason"), str)
-            or isinstance(item.get("bytes_seen"), bool)
-            or not isinstance(item.get("bytes_seen"), int)
-            or item.get("bytes_seen", -1) < 0
-            or item.get("full_body_saved") is not False
-            or not isinstance(item.get("truncated"), bool)
-            for item in rejected_value
-        ):
-            raise PITTaxonomySourceError("capture attempt rejected-component diagnostics are invalid")
-        result["rejected_components"] = [dict(item) for item in rejected_value]
-        result["terminal_result"] = result_value
-        result["status"] = str(result_value.get("status"))
-    receipt_path = root / "capture_receipt.json"
-    if receipt_path.is_file():
-        _assert_no_link_path(receipt_path, allow_missing=False, confine_to=root)
-        receipt_raw = _proof_file_bytes(receipt_path, "capture attempt receipt", 4 * 1024 * 1024)
-        receipt = _decode_json_object(receipt_raw, "capture attempt receipt")
-        if receipt.get("attempt_id") != attempt_id:
-            raise PITTaxonomySourceError("capture attempt receipt id mismatch")
-        result["receipt"] = receipt
-        result["receipt_sha256"] = _sha256_bytes(receipt_raw)
-        terminal_value = result.get("terminal_result")
-        if isinstance(terminal_value, Mapping) and terminal_value.get("receipt_sha256") != result["receipt_sha256"]:
-            raise PITTaxonomySourceError("capture attempt terminal receipt hash mismatch")
-        _verify_capture_attempt_files(root, descriptor, receipt)
-    if verify_complete or result.get("status") == "success":
-        if result.get("status") != "success" or "receipt" not in result:
-            raise PITTaxonomySourceError("capture attempt is not a successful complete attempt")
-        terminal_value = result.get("terminal_result")
-        if (
-            not isinstance(terminal_value, Mapping)
-            or terminal_value.get("receipt_sha256") != result.get("receipt_sha256")
-        ):
-            raise PITTaxonomySourceError("capture attempt terminal receipt hash mismatch")
-        _verify_capture_attempt_files(root, descriptor, cast(Mapping[str, object], result["receipt"]))
-    return result
+    from data_module.pit_taxonomy_attempt_read import CaptureAttemptReadPorts, read_pit_taxonomy_capture_attempt as read_attempt
+    return read_attempt(
+        attempt_root, verify_complete=verify_complete,
+        ports=CaptureAttemptReadPorts(
+            PITTaxonomySourceError=PITTaxonomySourceError,
+            PIT_TAXONOMY_CAPTURE_ATTEMPT_SCHEMA_VERSION=PIT_TAXONOMY_CAPTURE_ATTEMPT_SCHEMA_VERSION,
+            PIT_TAXONOMY_CAPTURE_MAX_COMPONENTS=PIT_TAXONOMY_CAPTURE_MAX_COMPONENTS,
+            PIT_TAXONOMY_CAPTURE_MAX_TOTAL_RAW_BYTES=PIT_TAXONOMY_CAPTURE_MAX_TOTAL_RAW_BYTES,
+            PIT_TAXONOMY_MAX_SOURCE_BYTES=PIT_TAXONOMY_MAX_SOURCE_BYTES,
+            _assert_no_link_path=_assert_no_link_path,
+            _decode_json_object=_decode_json_object,
+            _proof_file_bytes=_proof_file_bytes,
+            _sha256_bytes=_sha256_bytes,
+            _verify_capture_attempt_files=_verify_capture_attempt_files,
+        ),
+    )
 
 
 def load_pit_taxonomy_source_config(
@@ -1579,221 +1460,13 @@ def _capture_configured_daily_pit_taxonomy_bundle_impl(
     now_provider: Callable[[], datetime] | None = None,
     attempt_writer: _PITTaxonomyCaptureAttempt | None = None,
 ) -> PITTaxonomyBundleResult:
-    """由明確 source config 在 cutoff 前抓取並建立 taxonomy bundle。
-
-    這是 preopen wrapper 使用的唯一便利入口。它不接受設定檔中的手寫
-    ``mapping``；分類名稱由保存的官方 bytes 產生。``fetch_source`` 僅是
-    隔離測試 seam，正式執行會使用 bounded HTTPS GET。``now`` 代表
-    request start；有 URL source 時，所有 fetch 完成後才以 ``now_provider``
-    （正式執行預設 real UTC clock）取得 bundle completion，不能把 source
-    metadata 的 completion 回寫成 start。classification config 的
-    ``effective_from`` 是官方分類適用日，不是 HTTP／頁面 publication date；
-    PDF 必須另外提供可重驗的 applicability evidence，否則 runtime 拒絕。
-    """
-
-    request_started_at = _aware(now, "request_started_at")
-    cutoff = datetime.combine(capture_date, PIT_TAXONOMY_CUTOFF, tzinfo=TAIPEI)
-    if request_started_at.astimezone(TAIPEI).date() != capture_date:
-        raise PITTaxonomySourceError(
-            "taxonomy request start date does not match capture_date"
-        )
-    if request_started_at >= cutoff:
-        raise PITTaxonomySourceError("taxonomy request must start before Taipei 08:30")
-    if now_provider is not None and not callable(now_provider):
-        raise PITTaxonomySourceError("now_provider must be callable")
-    live_fetch_performed = False
-    if not isinstance(config, Mapping):
-        raise PITTaxonomySourceError("PIT taxonomy source config must be an object")
-    classification_config = config.get("classification")
-    security_config = config.get("security")
-    if not isinstance(classification_config, Mapping):
-        raise PITTaxonomySourceError("PIT taxonomy classification config is missing")
-    if not isinstance(security_config, Mapping):
-        raise PITTaxonomySourceError("PIT taxonomy security config is missing")
-    definitions: dict[str, OfficialClassificationDefinition] = {}
-    classification_payloads: dict[str, bytes] = {}
-    classification_http: dict[str, Mapping[str, object]] = {}
-    classification_component_payloads: dict[str, dict[str, bytes]] = {}
-    classification_component_http: dict[
-        str, dict[str, Mapping[str, object]]
-    ] = {}
-    company_market_scopes = {
-        OFFICIAL_COMPANY_SOURCE_DEFINITIONS[str(key)].market
-        for key in company_raw_payloads
-        if str(key) in OFFICIAL_COMPANY_SOURCE_DEFINITIONS
-    }
-    for market in sorted(company_market_scopes):
-        spec = classification_config.get(market)
-        if not isinstance(spec, Mapping):
-            raise PITTaxonomySourceError(
-                f"PIT taxonomy classification config missing: {market}"
-            )
-        if "mapping" in spec:
-            raise PITTaxonomySourceError(
-                f"PIT taxonomy classification config cannot contain hand-written mapping: {market}"
-            )
-        source_kind = str(spec.get("source_kind") or "").strip()
-        if source_kind == PIT_TAXONOMY_TWSE_B1212_COMPOSITE_SOURCE_KIND:
-            (
-                raw,
-                http,
-                fetched,
-                component_payloads,
-                component_http,
-            ) = _capture_configured_composite_source(
-                spec,
-                source_name=f"classification:{market}",
-                fetch_source=fetch_source,
-                attempt_writer=attempt_writer,
-            )
-            classification_component_payloads[market] = component_payloads
-            classification_component_http[market] = component_http
-        else:
-            raw, http, fetched = _capture_configured_source(
-                spec,
-                source_name=f"classification:{market}",
-                fetch_source=fetch_source,
-                attempt_writer=attempt_writer,
-            )
-        live_fetch_performed = live_fetch_performed or fetched
-        if fetched and _component_available(http, f"classification:{market}") < request_started_at:
-            raise PITTaxonomySourceError(
-                f"classification:{market} completion predates request start"
-            )
-        if fetched and source_kind == PIT_TAXONOMY_TWSE_B1212_COMPOSITE_SOURCE_KIND:
-            for component_name, component_metadata in component_http.items():
-                if _component_available(component_metadata, f"classification:{market}:{component_name}") < request_started_at:
-                    raise PITTaxonomySourceError(
-                        f"classification:{market}:{component_name} completion predates request start"
-                    )
-        classification_payloads[market] = raw
-        classification_http[market] = http
-        source_id = _required_text(spec.get("source_id"), f"classification.{market}.source_id")
-        source_version = _required_text(
-            spec.get("source_version"), f"classification.{market}.source_version"
-        )
-        classification_version = _required_text(
-            spec.get("classification_version"),
-            f"classification.{market}.classification_version",
-        )
-        effective_from = _required_date(
-            spec.get("effective_from"), f"classification.{market}.effective_from"
-        )
-        effective_date_basis = _optional_text(
-            spec.get("effective_date_basis"),
-            f"classification.{market}.effective_date_basis",
-        )
-        effective_date_evidence = _optional_mapping(
-            spec.get("effective_date_evidence"),
-            f"classification.{market}.effective_date_evidence",
-        )
-        try:
-            if source_kind == PIT_TAXONOMY_TWSE_B1212_COMPOSITE_SOURCE_KIND:
-                definitions[market] = parse_official_twse_b1212_composite_classification_definition(
-                    base_raw_payload=raw,
-                    change_raw_payload=component_payloads["change_notice"],
-                    revision_history_raw_payload=component_payloads["revision_history"],
-                    current_regulation_raw_payload=component_payloads["current_regulation"],
-                    classification_version=classification_version,
-                    source_id=source_id,
-                    source_version=source_version,
-                    effective_from=effective_from,
-                    effective_date_basis=effective_date_basis,
-                    effective_date_evidence=effective_date_evidence,
-                    require_effective_date_evidence=True,
-                )
-            else:
-                parser_version = str(
-                    spec.get("parser_version") or PIT_TAXONOMY_DEFINITION_ADAPTER_VERSION
-                )
-                definitions[market] = parse_official_classification_definition(
-                    raw,
-                    market_scope=market,
-                    classification_version=classification_version,
-                    source_id=source_id,
-                    source_version=source_version,
-                    effective_from=effective_from,
-                    parser_version=parser_version,
-                    effective_date_basis=effective_date_basis,
-                    effective_date_evidence=effective_date_evidence,
-                    require_effective_date_evidence=raw.startswith(b"%PDF"),
-                )
-        except OfficialTaxonomyDefinitionError as error:
-            raise PITTaxonomySourceError(
-                f"official classification definition cannot be parsed: {market}"
-            ) from error
-
-    security_payloads: dict[str, bytes] = {}
-    security_http: dict[str, Mapping[str, object]] = {}
-    for key, value in sorted(security_config.items(), key=lambda item: str(item[0])):
-        payload_key = _required_text(str(key), "security source key")
-        if not isinstance(value, Mapping):
-            raise PITTaxonomySourceError(
-                f"PIT taxonomy security config is invalid: {payload_key}"
-            )
-        raw, http, fetched = _capture_configured_source(
-            value,
-            source_name=f"security:{payload_key}",
-            fetch_source=fetch_source,
-            attempt_writer=attempt_writer,
-        )
-        live_fetch_performed = live_fetch_performed or fetched
-        if fetched and _component_available(http, f"security:{payload_key}") < request_started_at:
-            raise PITTaxonomySourceError(
-                f"security:{payload_key} completion predates request start"
-            )
-        security_payloads[payload_key] = raw
-        security_http[payload_key] = http
-    if not security_payloads:
-        raise PITTaxonomySourceError("PIT taxonomy security config is empty")
-
-    inactive_security_sources: dict[str, dict[str, object]] = {}
-    if attempt_writer is not None:
-        inactive_security_sources, inactive_live_fetch = (
-            _capture_configured_inactive_security_sources(
-                config=config,
-                capture_date=capture_date,
-                request_started_at=request_started_at,
-                fetch_source=fetch_source,
-                attempt_writer=attempt_writer,
-            )
-        )
-        live_fetch_performed = live_fetch_performed or inactive_live_fetch
-
-    license_scope_value = config.get("license_scope")
-    license_scope = (
-        {str(key): item for key, item in license_scope_value.items()}
-        if isinstance(license_scope_value, Mapping)
-        else None
-    )
-    if license_scope and license_scope.get("formal_acceptance_granted") is True:
-        for field in ("acceptance_id", "accepted_by", "decision_at"):
-            if not isinstance(license_scope.get(field), str) or not str(
-                license_scope.get(field)
-            ).strip():
-                raise PITTaxonomySourceError(
-                    "formal taxonomy license acceptance requires named decision evidence"
-                )
-    completion_now = request_started_at
-    if live_fetch_performed or now_provider is not None:
-        completion_value = (
-            now_provider()
-            if now_provider is not None
-            else datetime.now(timezone.utc)
-        )
-        completion_now = _aware(completion_value, "completion_now")
-        if completion_now < request_started_at:
-            raise PITTaxonomySourceError(
-                "taxonomy completion clock moved before request start"
-            )
-    capture_attempt_binding = (
-        attempt_writer.seal_inputs() if attempt_writer is not None else None
-    )
-    return build_daily_pit_taxonomy_bundle(
+    from data_module.pit_taxonomy_capture_workflow import TaxonomyCapturePorts, _capture_configured_daily_pit_taxonomy_bundle_impl as capture
+    return capture(
+        config=config,
         bundle_root=bundle_root,
         capture_date=capture_date,
         decision_at=decision_at,
-        now=completion_now,
+        now=now,
         expected_symbols=expected_symbols,
         universe_hash=universe_hash,
         universe_hash_symbols=universe_hash_symbols,
@@ -1805,19 +1478,33 @@ def _capture_configured_daily_pit_taxonomy_bundle_impl(
         universe_identity_payload=universe_identity_payload,
         company_raw_payloads=company_raw_payloads,
         company_http=company_http,
-        classification_payloads=classification_payloads,
-        classification_definitions=definitions,
-        classification_http=classification_http,
-        classification_component_payloads=classification_component_payloads,
-        classification_component_http=classification_component_http,
-        security_raw_payloads=security_payloads,
-        security_http=security_http,
-        license_scope=license_scope,
         universe_symbols_payload=universe_symbols_payload,
         scope_binding=scope_binding,
-        capture_started_at=request_started_at,
-        capture_attempt_binding=capture_attempt_binding,
-        inactive_security_sources=inactive_security_sources,
+        fetch_source=fetch_source,
+        now_provider=now_provider,
+        attempt_writer=attempt_writer,
+        ports=TaxonomyCapturePorts(
+            datetime=datetime,
+            OFFICIAL_COMPANY_SOURCE_DEFINITIONS=OFFICIAL_COMPANY_SOURCE_DEFINITIONS,
+            OfficialTaxonomyDefinitionError=OfficialTaxonomyDefinitionError,
+            PITTaxonomySourceError=PITTaxonomySourceError,
+            PIT_TAXONOMY_CUTOFF=PIT_TAXONOMY_CUTOFF,
+            PIT_TAXONOMY_DEFINITION_ADAPTER_VERSION=PIT_TAXONOMY_DEFINITION_ADAPTER_VERSION,
+            PIT_TAXONOMY_TWSE_B1212_COMPOSITE_SOURCE_KIND=PIT_TAXONOMY_TWSE_B1212_COMPOSITE_SOURCE_KIND,
+            TAIPEI=TAIPEI,
+            _aware=_aware,
+            _capture_configured_composite_source=_capture_configured_composite_source,
+            _capture_configured_inactive_security_sources=_capture_configured_inactive_security_sources,
+            _capture_configured_source=_capture_configured_source,
+            _component_available=_component_available,
+            _optional_mapping=_optional_mapping,
+            _optional_text=_optional_text,
+            _required_date=_required_date,
+            _required_text=_required_text,
+            build_daily_pit_taxonomy_bundle=build_daily_pit_taxonomy_bundle,
+            parse_official_classification_definition=parse_official_classification_definition,
+            parse_official_twse_b1212_composite_classification_definition=parse_official_twse_b1212_composite_classification_definition,
+        ),
     )
 
 
@@ -4772,191 +4459,32 @@ def _normalize_definitions(
     cutoff: datetime,
     capture_date: date,
 ) -> _NormalizedDefinitions:
-    if not isinstance(value, Mapping) or not value:
-        raise PITTaxonomySourceError("classification definitions are required per market")
-    raw_market_scopes = {
-        company_source.get("market") for company_source in company_source_by_market.values()
-    }
-    if any(not isinstance(market, str) for market in raw_market_scopes):
-        raise PITTaxonomySourceError("company source market scope is invalid")
-    market_scopes = {str(market) for market in raw_market_scopes}
-    missing = market_scopes - set(value)
-    if missing:
-        raise PITTaxonomySourceError(
-            "classification definition missing for market: " + ",".join(sorted(missing))
-        )
-    sources: dict[str, dict[str, object]] = {}
-    mappings: dict[str, dict[str, str]] = {}
-    completion: dict[str, datetime] = {}
-    definitions: dict[str, OfficialClassificationDefinition] = {}
-    for market in sorted(market_scopes):
-        definition = value.get(market)
-        payload = classification_payloads.get(market)
-        if not isinstance(definition, OfficialClassificationDefinition) or payload is None:
-            raise PITTaxonomySourceError(f"classification source component is incomplete: {market}")
-        if definition.market_scope != market:
-            raise PITTaxonomySourceError(
-                f"classification definition market scope mismatch: {market}"
-            )
-        try:
-            # Re-derive the mapping from the exact bytes that will be placed in
-            # custody.  A caller-provided mapping is only a consistency claim;
-            # it must not become an unverified hand-written taxonomy source.
-            if definition.source_kind == PIT_TAXONOMY_TWSE_B1212_COMPOSITE_SOURCE_KIND:
-                component_payloads = (classification_component_payloads or {}).get(market)
-                component_http = (classification_component_http or {}).get(market)
-                if not isinstance(component_payloads, Mapping) or not isinstance(
-                    component_http, Mapping
-                ):
-                    raise PITTaxonomySourceError(
-                        f"classification composite components are incomplete: {market}"
-                    )
-                if set(component_payloads) != set(_TWSE_B1212_COMPOSITE_COMPONENTS):
-                    raise PITTaxonomySourceError(
-                        f"classification composite raw components are incomplete: {market}"
-                    )
-                if set(component_http) != set(_TWSE_B1212_COMPOSITE_COMPONENTS):
-                    raise PITTaxonomySourceError(
-                        f"classification composite HTTP components are incomplete: {market}"
-                    )
-                base_component_payload = component_payloads.get("base_definition")
-                if not isinstance(base_component_payload, bytes):
-                    raise PITTaxonomySourceError(
-                        f"classification composite base component is invalid: {market}"
-                    )
-                if payload != base_component_payload:
-                    raise PITTaxonomySourceError(
-                        f"classification composite base_definition payload does not match primary: {market}"
-                    )
-                base_http = component_http.get("base_definition")
-                primary_http = classification_http.get(market)
-                if not isinstance(base_http, Mapping) or not isinstance(primary_http, Mapping):
-                    raise PITTaxonomySourceError(
-                        f"classification composite base HTTP metadata is incomplete: {market}"
-                    )
-                if _http_projection(
-                    base_http,
-                    f"classification:{market}:base_definition",
-                ) != _http_projection(primary_http, f"classification:{market}"):
-                    raise PITTaxonomySourceError(
-                        f"classification composite base HTTP metadata does not match primary: {market}"
-                    )
-                component_times = {
-                    component_name: _component_available(
-                        component_http[component_name],
-                        f"classification:{market}:{component_name}",
-                    )
-                    for component_name in _TWSE_B1212_COMPOSITE_COMPONENTS
-                }
-                _validate_component_times(
-                    component_times,
-                    observed,
-                    cutoff,
-                    "classification composite",
-                )
-                definition = parse_official_twse_b1212_composite_classification_definition(
-                    base_raw_payload=payload,
-                    change_raw_payload=component_payloads["change_notice"],
-                    revision_history_raw_payload=component_payloads["revision_history"],
-                    current_regulation_raw_payload=component_payloads["current_regulation"],
-                    classification_version=definition.classification_version,
-                    source_id=definition.source_id,
-                    source_version=definition.source_version,
-                    effective_from=definition.effective_from,
-                    mapping=definition.mapping,
-                    effective_date_basis=definition.effective_date_basis,
-                    effective_date_evidence=definition.effective_date_evidence,
-                    require_effective_date_evidence=True,
-                )
-            else:
-                definition = parse_official_classification_definition(
-                    payload,
-                    market_scope=market,
-                    classification_version=definition.classification_version,
-                    source_id=definition.source_id,
-                    source_version=definition.source_version,
-                    effective_from=definition.effective_from,
-                    mapping=definition.mapping,
-                    parser_version=definition.parser_version,
-                    effective_date_basis=definition.effective_date_basis,
-                    effective_date_evidence=definition.effective_date_evidence,
-                    require_effective_date_evidence=payload.startswith(b"%PDF"),
-                )
-        except OfficialTaxonomyDefinitionError as error:
-            raise PITTaxonomySourceError(
-                f"classification mapping cannot be re-derived from raw bytes: {market}"
-            ) from error
-        available = _component_available(classification_http.get(market), market)
-        all_available = [available]
-        if definition.source_kind == PIT_TAXONOMY_TWSE_B1212_COMPOSITE_SOURCE_KIND:
-            component_http = (classification_component_http or {}).get(market)
-            if isinstance(component_http, Mapping):
-                all_available.extend(
-                    _component_available(item, f"classification:{market}:{name}")
-                    for name, item in component_http.items()
-                )
-        available = max(all_available)
-        _validate_component_times({market: available}, observed, cutoff, "classification")
-        if definition.effective_from > capture_date:
-            raise PITTaxonomySourceError(f"classification definition is not effective: {market}")
-        raw_hash = _sha256_bytes(payload)
-        if definition.source_kind == PIT_TAXONOMY_TWSE_B1212_COMPOSITE_SOURCE_KIND:
-            path = _classification_component_relative_path(
-                market,
-                "base_definition",
-                payload,
-            ).as_posix()
-        else:
-            path = f"raw/{market}_industry_definition.{ 'pdf' if payload.startswith(b'%PDF') else 'raw' }"
-        entry: dict[str, object] = {
-            "source_id": definition.source_id,
-            "source_version": definition.source_version,
-            "classification_version": definition.classification_version,
-            "market_scope": market,
-            "path": path,
-            "source_file_hash": raw_hash,
-            "raw_hash": raw_hash,
-            "content_bytes": len(payload),
-            "http": _http_projection(classification_http[market], market),
-            "available_at": available.isoformat(),
-            "effective_from": definition.effective_from.isoformat(),
-            "parser_version": definition.parser_version,
-            "source_kind": definition.source_kind,
-            "mapping": dict(definition.mapping),
-        }
-        if definition.effective_date_basis is not None:
-            entry["effective_date_basis"] = definition.effective_date_basis
-        if definition.effective_date_evidence is not None:
-            entry["effective_date_evidence"] = dict(definition.effective_date_evidence)
-        derived_metadata = classification_http[market].get("derived_metadata")
-        if isinstance(derived_metadata, Mapping):
-            entry["derived_metadata"] = dict(derived_metadata)
-        if definition.source_lineage is not None:
-            entry["source_lineage"] = dict(definition.source_lineage)
-        if definition.source_kind == PIT_TAXONOMY_TWSE_B1212_COMPOSITE_SOURCE_KIND:
-            component_payloads = (classification_component_payloads or {}).get(market)
-            if not isinstance(component_payloads, Mapping):
-                raise PITTaxonomySourceError(
-                    f"classification composite raw components are missing: {market}"
-                )
-            entry["component_raw_paths"] = {
-                component_name: _classification_component_relative_path(
-                    market,
-                    component_name,
-                    component_payloads[component_name],
-                ).as_posix()
-                for component_name in _TWSE_B1212_COMPOSITE_COMPONENTS
-            }
-        sources[market] = entry
-        mappings[market] = dict(definition.mapping)
-        completion[market] = available
-        definitions[market] = definition
-    return {
-        "definitions": definitions,
-        "sources": sources,
-        "mapping_by_market": mappings,
-        "completion": completion,
-    }
+    from data_module.pit_taxonomy_definition_normalization import TaxonomyDefinitionPorts, _normalize_definitions as normalize
+    return normalize(
+        value=value,
+        company_source_by_market=company_source_by_market,
+        classification_payloads=classification_payloads,
+        classification_http=classification_http,
+        classification_component_payloads=classification_component_payloads,
+        classification_component_http=classification_component_http,
+        observed=observed,
+        cutoff=cutoff,
+        capture_date=capture_date,
+        ports=TaxonomyDefinitionPorts(
+            OfficialClassificationDefinition=OfficialClassificationDefinition,
+            PITTaxonomySourceError=PITTaxonomySourceError,
+            OfficialTaxonomyDefinitionError=OfficialTaxonomyDefinitionError,
+            PIT_TAXONOMY_TWSE_B1212_COMPOSITE_SOURCE_KIND=PIT_TAXONOMY_TWSE_B1212_COMPOSITE_SOURCE_KIND,
+            _TWSE_B1212_COMPOSITE_COMPONENTS=_TWSE_B1212_COMPOSITE_COMPONENTS,
+            _classification_component_relative_path=_classification_component_relative_path,
+            _component_available=_component_available,
+            _http_projection=_http_projection,
+            _sha256_bytes=_sha256_bytes,
+            _validate_component_times=_validate_component_times,
+            parse_official_classification_definition=parse_official_classification_definition,
+            parse_official_twse_b1212_composite_classification_definition=parse_official_twse_b1212_composite_classification_definition,
+        ),
+    )
 
 
 def _classification_component_relative_path(

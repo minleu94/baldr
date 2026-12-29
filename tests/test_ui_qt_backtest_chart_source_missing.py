@@ -69,6 +69,7 @@ def chart_view(test_config, monkeypatch):
     panel._charts_available = True
     panel._chart_widgets_initialized = True
     panel._chart_widgets = spies
+    monkeypatch.setattr(panel, "_use_eager_charts", lambda: True)
     monkeypatch.setattr(view, "chart_data_service", None)
     yield view, spies, app
     view.close()
@@ -190,3 +191,25 @@ def test_equity_present_but_missing_trades_preserves_valid_curves(chart_view):
     assert "沒有可用的持有天數" in _status_text(view, "holding_hist")
     assert _status_is_visible(view, "return_hist")
     assert _status_is_visible(view, "holding_hist")
+
+
+def test_hidden_pending_charts_are_invalidated_when_next_run_is_missing(chart_view, monkeypatch):
+    view, spies, _app = chart_view
+    panel = view.result_panel
+    monkeypatch.setattr(panel, "_use_eager_charts", lambda: False)
+    monkeypatch.setattr(panel, "_is_chart_slot_visible", lambda _name: False)
+    _connect_repository(view)
+    equity = pd.Series([100, 105], index=pd.date_range("2026-01-01", periods=2))
+    view.chart_data_service = FakeChartDataService({
+        "raw/A:run": {"equity": equity, "trade_list": pd.DataFrame()},
+        "raw/B:run": {},
+    })
+    view._update_all_charts("raw/A:run")
+    assert "equity_chart" in panel._pending_chart_plots
+
+    view._update_all_charts("raw/B:run")
+
+    assert not panel._pending_chart_plots
+    assert spies["equity_chart"].plots[-1][0].empty
+    assert not spies["equity_chart"].visible
+    assert "沒有可用的權益曲線" in _status_text(view, "equity_chart")

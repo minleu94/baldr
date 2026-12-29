@@ -615,3 +615,31 @@ def test_legacy_saved_compare_does_not_crash_or_invent_missing_metrics(view):
     assert view.compare_runs_data[0]['run_id'] == 'old-left'
     assert view.compare_table.model().data(view.compare_table.model().index(0, 3)) == '未知'
     assert view.compare_table.model().data(view.compare_table.model().index(0, 8)) == '未知'
+
+
+def test_legacy_compare_loads_once_and_sorted_row_opens_same_run(view, monkeypatch):
+    view.history_list.clear()
+    for run_id in ("first", "second"):
+        item = QListWidgetItem(run_id)
+        item.setData(Qt.ItemDataRole.UserRole, run_id)
+        view.history_list.addItem(item)
+        item.setSelected(True)
+
+    reads = []
+    def load_run(run_id):
+        reads.append(run_id)
+        return SimpleNamespace(
+            run_name=run_id, stock_code="2330", strategy_id="test",
+            total_return=None, annual_return=None, sharpe_ratio=None,
+            max_drawdown=None, win_rate=None, total_trades=None, expectancy=None,
+        )
+
+    opened = []
+    view.run_repository = SimpleNamespace(load_run=load_run)
+    monkeypatch.setattr(view, "_load_run_and_switch_tab", opened.append)
+    view._compare_runs()
+    assert reads == ["first", "second"]
+    view.compare_model.sort(0, Qt.SortOrder.DescendingOrder)
+    view._on_compare_table_double_clicked(view.compare_model.index(0, 0))
+    assert opened == ["second"]
+    assert view.compare_model.columnCount() == 12

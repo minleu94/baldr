@@ -88,6 +88,7 @@ from ui_qt.views.backtest.portfolio_history_query import fetch_portfolio_history
 from ui_qt.views.backtest.walkforward_presenter import (
     build_walkforward_frame, format_train_test_summary, format_walkforward_summary,
 )
+from ui_qt.views.backtest.legacy_comparison import build_legacy_comparison_frame
 from ui_qt.views.backtest.saved_result_summary import format_saved_result_summary
 from ui_qt.views.backtest.execution_summary import build_execution_summary
 from ui_qt.views.backtest.save_dialog import build_save_dialog
@@ -4134,44 +4135,23 @@ class BacktestView(QWidget):
             run_id = item.data(Qt.ItemDataRole.UserRole)
             run = self.run_repository.load_run(run_id)
             if run:
-                runs_data.append(run)
+                runs_data.append((run_id, run))
 
         if len(runs_data) < 2:
             QMessageBox.warning(self, "錯誤", "無法載入足夠的結果")
             return
 
-        # 建立比較表格（保存 run_id 用於雙擊載入）
-        compare_data = []
-        self.compare_runs_data = []  # 保存原始 run 數據，用於雙擊時獲取 run_id
-
-        for item in selected_items:
-            run_id = item.data(Qt.ItemDataRole.UserRole)
-            run = self.run_repository.load_run(run_id)
-            if run:
-                self.compare_runs_data.append({
-                    'run_id': run_id,
-                    'run': run
-                })
-                compare_data.append({
-                    '執行名稱': run.run_name,
-                    '股票代號': run.stock_code,
-                    '策略': run.strategy_id,
-                    '總報酬率%': saved_backtest_percent(run.total_return),
-                    '年化報酬率%': saved_backtest_percent(run.annual_return),
-                    '夏普比率': saved_backtest_number(run.sharpe_ratio),
-                    '最大回撤%': saved_backtest_percent(run.max_drawdown),
-                    '勝率%': saved_backtest_percent(run.win_rate),
-                    '交易次數': Decimal(run.total_trades) if type(run.total_trades) is int and run.total_trades >= 0 else None,
-                    '期望值%': saved_backtest_percent(run.expectancy),
-                    '獲利因子': None,
-                    '獲利因子狀態': '舊保存欄位未附語意版本；未驗證',
-                })
-
-        compare_df = pd.DataFrame(compare_data)
+        self.compare_runs_data = [
+            {"run_id": run_id, "run": run} for run_id, run in runs_data
+        ]
+        compare_df = build_legacy_comparison_frame(runs_data)
         self.compare_model = PandasTableModel(compare_df, sort_key=research_sort_key, decimal_places_by_column={
             '總報酬率%': 2, '年化報酬率%': 2, '夏普比率': 2,
             '最大回撤%': 2, '勝率%': 2, '交易次數': 0, '期望值%': 2,
         })
+        self.compare_model.setVisibleColumns(
+            [column for column in compare_df.columns if column != "_run_id"]
+        )
         self.compare_table.setModel(self.compare_model)
         self.compare_table.resizeColumnsToContents()
         clamp_table_column_widths(self.compare_table)
@@ -4184,13 +4164,13 @@ class BacktestView(QWidget):
         if not hasattr(self, 'compare_runs_data') or not self.compare_runs_data:
             return
 
-        # 獲取選中的行
         row = index.row()
-        if row >= len(self.compare_runs_data):
+        displayed = self.compare_model.getDataFrame()
+        if row < 0 or row >= len(displayed) or "_run_id" not in displayed:
             return
-
-        # 獲取對應的 run_id
-        run_id = self.compare_runs_data[row]['run_id']
+        run_id = displayed.iloc[row]["_run_id"]
+        if not run_id:
+            return
 
         # 載入並切換到結果 Tab
         self._load_run_and_switch_tab(run_id)

@@ -437,3 +437,79 @@ def test_aggregate_candles_combines_minute_bars_with_decimal_precision() -> None
     assert bars_5m[0].close == Decimal("103.0")
     assert bars_5m[0].volume == 25
     assert bars_5m[1].time == c3.time and bars_5m[1].volume == 8
+
+
+def test_backoff_is_not_skipped_by_set_symbols_wake() -> None:
+    timestamps: list[float] = []
+
+    def failing_factory():
+        timestamps.append(time.monotonic())
+        if len(timestamps) == 1:
+            # 模擬連線期間外部呼叫 set_symbols()，提前設定 _wake。
+            service.set_symbols(["IX0001", "0050"], "IX0001")
+        raise RuntimeError("模擬連線失敗")
+
+    service = RealtimeMarketService(session_factory=failing_factory)
+    try:
+        service.set_symbols(["IX0001"], "IX0001")
+        deadline = time.monotonic() + 4.0
+        while len(timestamps) < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert len(timestamps) >= 2
+        assert timestamps[1] - timestamps[0] >= 1.7
+    finally:
+        service.close()
+        if service._thread is not None:
+            service._thread.join(5)
+        assert service._thread is None or not service._thread.is_alive()
+
+
+def test_backoff_exits_promptly_on_retry_and_close() -> None:
+    attempts: list[float] = []
+
+    def failing_factory():
+        attempts.append(time.monotonic())
+        raise TimeoutError("富邦行情連線逾時，將稍後重試")
+
+    service = RealtimeMarketService(session_factory=failing_factory)
+    try:
+        service.set_symbols(["IX0001"], "IX0001")
+        deadline = time.monotonic() + 2.0
+        while len(attempts) < 1 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(attempts) == 1
+        retry_at = time.monotonic()
+        service.retry()
+        deadline = time.monotonic() + 1.5
+        while len(attempts) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(attempts) == 2
+        assert attempts[1] - retry_at < 0.8
+        assert "逾時" in service.snapshot().message or service.snapshot().status == "connecting"
+    finally:
+        service.close()
+        if service._thread is not None:
+            service._thread.join(3)
+        assert service._thread is None or not service._thread.is_alive()
+
+
+def test_parse_handshake_output_ignores_banner_and_validates_payload() -> None:
+    from app_module.realtime_market import _HANDSHAKE_MARKER, _parse_handshake_output
+
+    raw = (
+        "sdk startup banner\n"
+        + _HANDSHAKE_MARKER
+        + json.dumps({
+            "ok": True,
+            "socket_config": {"base_url": "wss://example/ws", "sdk_token": "tok-a"},
+            "rest_config": {"base_url": "https://example/rest", "sdk_token": "tok-b"},
+        })
+        + "\n"
+    )
+    socket_cfg, rest_cfg = _parse_handshake_output(raw)
+    assert socket_cfg == {"base_url": "wss://example/ws", "sdk_token": "tok-a"}
+    assert rest_cfg == {"base_url": "https://example/rest", "sdk_token": "tok-b"}
+    with pytest.raises(RuntimeError, match="登入失敗"):
+        _parse_handshake_output(_HANDSHAKE_MARKER + json.dumps({"ok": False, "error": "富邦行情登入失敗"}))
+    with pytest.raises(RuntimeError, match="未回傳有效設定"):
+        _parse_handshake_output("no marker here")

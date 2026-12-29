@@ -7,7 +7,10 @@ from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
 import json
 import os
+from pathlib import Path
 import re
+import subprocess
+import sys
 import threading
 import time
 from typing import Any, Callable, Mapping
@@ -21,6 +24,13 @@ _SYMBOL = re.compile(r"^[0-9A-Za-z]{4,6}$")
 _MAX_SYMBOLS = 51
 _MAX_CANDLES = 400
 _MAX_MESSAGE_BYTES = 131_072
+_HANDSHAKE_FLAG = "--session-handshake"
+_HANDSHAKE_MARKER = "__BALDR_FUBON_SESSION__:"
+_HANDSHAKE_TIMEOUT_SECONDS = 12.0
+
+
+class _HandshakeCancelled(Exception):
+    """背景連線握手在完成前已被關閉、重試或清空訂閱取消。"""
 
 
 @dataclass(frozen=True)
@@ -184,8 +194,8 @@ def aggregate_candles(candles: tuple[MinuteCandle, ...], interval_minutes: int) 
     return tuple(aggregated)
 
 
-def _new_fubon_session() -> tuple[dict[str, Any], dict[str, Any]]:
-    """使用既有憑證解析與 SDK 登入，僅取行情傳輸設定。"""
+def _build_fubon_session_configs() -> tuple[dict[str, str], dict[str, str]]:
+    """使用既有憑證解析與 SDK 登入，僅取行情傳輸所需的純字串設定。"""
     from keyring import get_password
     from fubon_neo.sdk import FubonSDK, Mode
 
@@ -199,15 +209,117 @@ def _new_fubon_session() -> tuple[dict[str, Any], dict[str, Any]]:
     if not result.is_success:
         raise RuntimeError("富邦行情登入失敗，請檢查憑證與權限")
     sdk.init_realtime(Mode.Normal)
-    socket_config = dict(sdk.marketdata.websocket_client.stock.config)
-    rest_config = dict(sdk.marketdata.rest_client.stock.config)
+    raw_socket_config = dict(sdk.marketdata.websocket_client.stock.config)
+    raw_rest_config = dict(sdk.marketdata.rest_client.stock.config)
     # SDK 2.5 將已展開版本與商品路徑的 WebSocket URL 放在 url。
-    socket_config["base_url"] = socket_config.get("url") or socket_config.get("base_url")
-    if not socket_config.get("sdk_token") or not socket_config.get("base_url"):
+    socket_base_url = raw_socket_config.get("url") or raw_socket_config.get("base_url")
+    socket_token = raw_socket_config.get("sdk_token")
+    rest_base_url = raw_rest_config.get("base_url")
+    rest_token = raw_rest_config.get("sdk_token")
+    if not socket_token or not socket_base_url:
         raise RuntimeError("富邦行情連線設定不完整")
-    if not rest_config.get("sdk_token") or not rest_config.get("base_url"):
+    if not rest_token or not rest_base_url:
         raise RuntimeError("富邦行情查詢設定不完整")
-    return socket_config, rest_config
+    return (
+        {"base_url": str(socket_base_url), "sdk_token": str(socket_token)},
+        {"base_url": str(rest_base_url), "sdk_token": str(rest_token)},
+    )
+
+
+def _stop_process(proc: subprocess.Popen[str]) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            pass
+    except OSError:
+        pass
+
+
+def _parse_handshake_output(stdout_text: str) -> tuple[dict[str, str], dict[str, str]]:
+    payload: dict[str, Any] | None = None
+    for line in stdout_text.splitlines():
+        if line.startswith(_HANDSHAKE_MARKER):
+            raw = line[len(_HANDSHAKE_MARKER):].strip()
+            decoded = json.loads(raw)
+            if isinstance(decoded, dict):
+                payload = decoded
+    if payload is None:
+        raise RuntimeError("富邦行情連線程序未回傳有效設定")
+    if payload.get("ok") is not True:
+        message = str(payload.get("error") or "富邦行情連線失敗，將稍後重試")
+        raise RuntimeError(message)
+    socket_config = payload.get("socket_config")
+    rest_config = payload.get("rest_config")
+    if (not isinstance(socket_config, dict) or not isinstance(rest_config, dict)
+            or not socket_config.get("base_url") or not socket_config.get("sdk_token")
+            or not rest_config.get("base_url") or not rest_config.get("sdk_token")):
+        raise RuntimeError("富邦行情連線設定不完整")
+    return (
+        {"base_url": str(socket_config["base_url"]), "sdk_token": str(socket_config["sdk_token"])},
+        {"base_url": str(rest_config["base_url"]), "sdk_token": str(rest_config["sdk_token"])},
+    )
+
+
+def _new_fubon_session_isolated(
+    *, timeout: float = _HANDSHAKE_TIMEOUT_SECONDS,
+    cancel_check: Callable[[], bool] | None = None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """在獨立子程序執行富邦 SDK 連線握手，避免 Rust 核心佔用 GIL 凍結 GUI。"""
+    from keyring import get_password
+
+    if load_fubon_readonly_runtime(os.environ, get_password) is None:
+        raise RuntimeError("缺少富邦行情憑證")
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    if not getattr(sys, "frozen", False):
+        repo_root = str(Path(__file__).resolve().parent.parent)
+        existing_pythonpath = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{repo_root}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else repo_root
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "app_module.realtime_market", _HANDSHAKE_FLAG],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        creationflags=creationflags,
+    )
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            if cancel_check is not None and cancel_check():
+                _stop_process(proc)
+                raise _HandshakeCancelled()
+            if time.monotonic() >= deadline:
+                _stop_process(proc)
+                raise TimeoutError("富邦行情連線逾時，將稍後重試")
+            try:
+                stdout_text, _ = proc.communicate(timeout=min(0.1, max(0.001, deadline - time.monotonic())))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        if cancel_check is not None and cancel_check():
+            raise _HandshakeCancelled()
+        return _parse_handshake_output(stdout_text)
+    finally:
+        _stop_process(proc)
+        if proc.stdout is not None:
+            proc.stdout.close()
+
+
+def _new_fubon_session() -> tuple[dict[str, Any], dict[str, Any]]:
+    """預設富邦行情連線工廠；以隔離島程序避免主程序 GIL 被 SDK 凍結。"""
+    return _new_fubon_session_isolated()
 
 
 class RealtimeMarketService:
@@ -334,6 +446,23 @@ class RealtimeMarketService:
         with self._lock:
             self._status, self._message = status, message
 
+    def _should_abort_handshake(self) -> bool:
+        with self._lock:
+            return self._closed or self._reconnect_requested or not self._wanted
+
+    def _wait_backoff(self, seconds: float) -> None:
+        """等待完整退避時間；一般 set_symbols() 不得提前打斷重試退避。"""
+        deadline = time.monotonic() + seconds
+        while True:
+            self._wake.clear()
+            with self._lock:
+                if self._closed or self._reconnect_requested or not self._wanted:
+                    return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            self._wake.wait(remaining)
+
     def _run(self) -> None:
         backoff = 2.0
         idle_since = 0.0
@@ -390,16 +519,27 @@ class RealtimeMarketService:
                     continue
                 self._set_status("connecting", "正在連接富邦行情")
                 try:
-                    socket_config, rest_config = self._session_factory()
+                    if self._session_factory is _new_fubon_session:
+                        socket_config, rest_config = _new_fubon_session_isolated(
+                            cancel_check=self._should_abort_handshake,
+                        )
+                    else:
+                        socket_config, rest_config = self._session_factory()
                     with self._lock:
-                        if self._closed or not self._wanted:
+                        if self._closed or self._reconnect_requested or not self._wanted:
                             continue
                     self._connect(socket_config, rest_config)
+                except _HandshakeCancelled:
+                    continue
                 except Exception as exc:
-                    message = str(exc) if isinstance(exc, RuntimeError) else "富邦行情連線失敗，將稍後重試"
+                    if isinstance(exc, TimeoutError):
+                        message = str(exc) or "富邦行情連線逾時，將稍後重試"
+                    elif isinstance(exc, RuntimeError):
+                        message = str(exc)
+                    else:
+                        message = "富邦行情連線失敗，將稍後重試"
                     self._set_status("error", message)
-                    self._wake.wait(backoff)
-                    self._wake.clear()
+                    self._wait_backoff(backoff)
                     backoff = min(backoff * 2, 30.0)
                 continue
             with self._lock:
@@ -409,15 +549,13 @@ class RealtimeMarketService:
             if thread is None or not thread.is_alive():
                 self._disconnect()
                 self._set_status("disconnected", "行情連線中斷，正在重連")
-                self._wake.wait(backoff)
-                self._wake.clear()
+                self._wait_backoff(backoff)
                 backoff = min(backoff * 2, 30.0)
                 continue
             if not authenticated and time.monotonic() - connect_started > 10:
                 self._disconnect()
                 self._set_status("disconnected", "富邦行情驗證逾時，正在重連")
-                self._wake.wait(backoff)
-                self._wake.clear()
+                self._wait_backoff(backoff)
                 backoff = min(backoff * 2, 30.0)
                 continue
             if authenticated:
@@ -434,8 +572,7 @@ class RealtimeMarketService:
                 except Exception:
                     self._disconnect()
                     self._set_status("disconnected", "行情訂閱中斷，正在重連")
-                    self._wake.wait(backoff)
-                    self._wake.clear()
+                    self._wait_backoff(backoff)
                     backoff = min(backoff * 2, 30.0)
             self._wake.wait(0.25)
             self._wake.clear()
@@ -724,3 +861,26 @@ class RealtimeMarketService:
                         continue
                     projected = dict(row, date=payload.get("date"), total={"tradeVolume": row.get("tradeVolume")})
                     self._accept_quote(parse_quote(projected, source="snapshot"), from_stream=False)
+
+
+def _cli_main(argv: list[str]) -> int:
+    if argv != [_HANDSHAKE_FLAG]:
+        return 2
+    try:
+        socket_config, rest_config = _build_fubon_session_configs()
+        payload: dict[str, Any] = {
+            "ok": True,
+            "socket_config": socket_config,
+            "rest_config": rest_config,
+        }
+    except RuntimeError as exc:
+        payload = {"ok": False, "error": str(exc)}
+    except Exception:
+        payload = {"ok": False, "error": "富邦行情連線失敗，將稍後重試"}
+    sys.stdout.write(f"\n{_HANDSHAKE_MARKER}{json.dumps(payload, ensure_ascii=False)}\n")
+    sys.stdout.flush()
+    return 0 if payload.get("ok") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli_main(sys.argv[1:]))

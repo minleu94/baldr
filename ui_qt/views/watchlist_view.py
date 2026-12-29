@@ -58,6 +58,7 @@ from ui_qt.views.watchlist.observation_controls import build_observation_control
 from ui_qt.views.watchlist.group_sidebar import build_group_sidebar
 from ui_qt.views.watchlist.saved_universe_panel import build_saved_universe_panel
 from ui_qt.views.watchlist.candidate_controls import build_candidate_controls
+from ui_qt.views.watchlist.research_summary import build_research_summary
 from ui_qt.views.watchlist.preview_card import build_selected_stock_preview_card
 from ui_qt.models.pandas_table_model import PandasTableModel
 from ui_qt.views.watchlist_shutdown import finish_watchlist_shutdown
@@ -440,74 +441,19 @@ class WatchlistView(QWidget):
         self.stocks_table.doubleClicked.connect(self._open_stock_analysis)
 
         # 研究摘要明確標示，不再讓 QTextEdit 看起來像不明原因的第三個區塊。
-        analysis_group = QGroupBox("個股研究摘要")
-        analysis_group.setObjectName("watchlistResearchSummary")
-        analysis_group.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.analysis_group = analysis_group
-        self.analysis_group.setVisible(False)
-        analysis_layout = QVBoxLayout(analysis_group)
-        analysis_layout.setSpacing(6)
-        analysis_layout.setContentsMargins(8, 10, 8, 8)
-        analysis_header_layout = QHBoxLayout()
-        analysis_hint = QLabel("只讀取已保存的推薦證據，不重新計算。")
-        analysis_hint.setProperty("role", "muted")
-        self.analysis_hint = analysis_hint
-        analysis_header_layout.addWidget(analysis_hint)
-        analysis_header_layout.addStretch()
-
-        self.stock_analysis_btn = QPushButton("查看選中個股研究報告")
-        self.stock_analysis_btn.setProperty("variant", "primary")
-        self.stock_analysis_btn.setAccessibleName("查看選中個股研究報告")
-        self.stock_analysis_btn.setToolTip(
-            "選取一檔股票後開啟同一份個股研究報告；也可雙擊或從右鍵選單開啟。"
+        research_summary = build_research_summary(
+            candidate_layout, self._open_stock_analysis, self._open_latest_source_research,
+            self._choose_recommendation_source, self._restore_last_research_bookmark,
         )
-        # 舊的 stockAnalysisRequested signal 保留給獨立嵌入頁與既有測試；
-        # MainWindow 以 stockResearchRequested 作為唯一正式報告入口。
-        self.stock_research_btn = self.stock_analysis_btn
-        self.stock_analysis_btn.setEnabled(False)
-        self.stock_analysis_btn.clicked.connect(self._open_stock_analysis)
-        self.latest_research_btn = QPushButton("以最新來源另開研究")
-        self.latest_research_btn.setProperty("variant", "secondary")
-        self.latest_research_btn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
-        self.latest_research_btn.setAccessibleName("以最新來源另開唯讀研究")
-        self.latest_research_btn.setToolTip(
-            "明確要求以目前最新來源另開唯讀研究；不更改已保存書籤的來源。"
-        )
-        self.latest_research_btn.setEnabled(False)
-        self.latest_research_btn.clicked.connect(self._open_latest_source_research)
-        self.choose_source_btn = QPushButton("選擇原推薦來源")
-        self.choose_source_btn.setProperty("variant", "secondary")
-        self.choose_source_btn.setAccessibleName("選擇原推薦來源")
-        self.choose_source_btn.setToolTip(
-            "legacy 候選沒有 exact result_id 時，明確選取保存結果；不會自動套用最新結果。"
-        )
-        self.choose_source_btn.setVisible(False)
-        self.choose_source_btn.clicked.connect(self._choose_recommendation_source)
-        self.restore_research_bookmark_btn = QPushButton("還原剛移除的研究書籤")
-        self.restore_research_bookmark_btn.setProperty("variant", "ghost")
-        self.restore_research_bookmark_btn.setEnabled(False)
-        self.restore_research_bookmark_btn.setVisible(False)
-        self.restore_research_bookmark_btn.clicked.connect(
-            self._restore_last_research_bookmark
-        )
-        analysis_layout.addLayout(analysis_header_layout)
-
-        self.analysis_context_label = QLabel(
-            "狀態：尚未選取｜決策日：未知｜資料日：未知｜來源：未知"
-        )
-        self.analysis_context_label.setProperty("role", "status")
-        self.analysis_context_label.setWordWrap(True)
-        self.analysis_context_label.setAccessibleName("觀察清單研究狀態")
-        analysis_layout.addWidget(self.analysis_context_label)
-
-        self.analysis_text = QTextEdit()
-        self.analysis_text.setObjectName("watchlistAnalysisText")
-        self.analysis_text.setReadOnly(True)
-        self.analysis_text.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.analysis_text.setMinimumHeight(96)
-        self.analysis_text.setPlaceholderText("選取一檔股票，查看共用呈現契約與已保存的推薦理由。")
-        analysis_layout.addWidget(self.analysis_text)
-        candidate_layout.addWidget(analysis_group)
+        self.analysis_context_label = research_summary.analysis_context_label
+        self.analysis_group = research_summary.analysis_group
+        self.analysis_hint = research_summary.analysis_hint
+        self.analysis_text = research_summary.analysis_text
+        self.choose_source_btn = research_summary.choose_source_btn
+        self.latest_research_btn = research_summary.latest_research_btn
+        self.restore_research_bookmark_btn = research_summary.restore_research_bookmark_btn
+        self.stock_analysis_btn = research_summary.stock_analysis_btn
+        self.stock_research_btn = research_summary.stock_research_btn
 
         # 主要下一步與保存動作集中在候選池底部，並與資料區保持明確界線。
         next_actions_group = QGroupBox("下一步")

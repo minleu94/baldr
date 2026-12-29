@@ -79,6 +79,7 @@ from app_module.portfolio_source_adapter import build_backtest_trade_source
 # 引入重構提取的常數與 Helper 函數
 from ui_qt.views.backtest.helpers import (
     RESEARCH_LAB_MODES,
+    default_strategy_config,
     build_recommendation_portfolio_equity_series,
     build_recommendation_portfolio_drawdown,
 )
@@ -2249,38 +2250,8 @@ class BacktestView(QWidget):
 
 
     def _get_default_strategy_config(self) -> Dict[str, Any]:
-        """獲取預設策略配置"""
-        return {
-            'technical': {
-                'momentum': {
-                    'enabled': True,
-                    'rsi': {'enabled': True, 'period': 14},
-                    'macd': {'enabled': True, 'fast': 12, 'slow': 26, 'signal': 9},
-                    'kd': {'enabled': False}
-                },
-                'volatility': {
-                    'enabled': False,
-                    'bollinger': {'enabled': False, 'window': 20, 'std': 2},
-                    'atr': {'enabled': True, 'period': 14}
-                },
-                'trend': {
-                    'enabled': True,
-                    'adx': {'enabled': True, 'period': 14},
-                    'ma': {'enabled': True, 'windows': [5, 10, 20, 60]}
-                }
-            },
-            'patterns': {
-                'selected': []
-            },
-            'signals': {
-                'technical_indicators': ['momentum', 'trend'],
-                'volume_conditions': ['increasing'],
-                'weights': {'pattern': 0.30, 'technical': 0.50, 'volume': 0.20}
-            },
-            'filters': {},
-            'regime': None,
-            'use_deviation_weighted': True
-        }
+        """每次建立獨立的預設策略設定。"""
+        return default_strategy_config()
 
     def _populate_strategy_combo(self):
         """填充策略下拉選單"""

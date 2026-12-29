@@ -67,3 +67,37 @@ def build_recommendation_portfolio_drawdown(equity_series: pd.Series) -> tuple[p
         "peak_date": peak_date,
         "peak_value": float(equity_series.loc[peak_date]) if peak_date is not None else None,
     }
+
+
+def default_strategy_config():
+    return {
+        'technical': {
+            'momentum': {
+                'enabled': True,
+                'rsi': {'enabled': True, 'period': 14},
+                'macd': {'enabled': True, 'fast': 12, 'slow': 26, 'signal': 9},
+                'kd': {'enabled': False}
+            },
+            'volatility': {
+                'enabled': False,
+                'bollinger': {'enabled': False, 'window': 20, 'std': 2},
+                'atr': {'enabled': True, 'period': 14}
+            },
+            'trend': {
+                'enabled': True,
+                'adx': {'enabled': True, 'period': 14},
+                'ma': {'enabled': True, 'windows': [5, 10, 20, 60]}
+            }
+        },
+        'patterns': {
+            'selected': []
+        },
+        'signals': {
+            'technical_indicators': ['momentum', 'trend'],
+            'volume_conditions': ['increasing'],
+            'weights': {'pattern': 0.30, 'technical': 0.50, 'volume': 0.20}
+        },
+        'filters': {},
+        'regime': None,
+        'use_deviation_weighted': True
+    }

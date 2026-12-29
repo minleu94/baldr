@@ -67,3 +67,15 @@ def test_optimization_collection_preserves_choice_and_integer_and_float_ranges(q
     assert base == {"threshold_mode": "quantile"}
     assert (ranges["window"].type, ranges["window"].min, ranges["window"].max, ranges["window"].step) == ("int", 2, 8, 2)
     assert (ranges["weight"].type, ranges["weight"].min, ranges["weight"].max, ranges["weight"].step) == ("float", 0.25, 0.75, 0.25)
+
+
+def test_default_strategy_configs_do_not_share_nested_mutable_values():
+    from ui_qt.views.backtest.helpers import default_strategy_config
+
+    first = default_strategy_config()
+    second = default_strategy_config()
+    first["technical"]["trend"]["ma"]["windows"].append(120)
+    first["filters"]["custom"] = True
+    assert second["technical"]["trend"]["ma"]["windows"] == [5, 10, 20, 60]
+    assert second["filters"] == {}
+    assert second["signals"]["weights"] == {"pattern": 0.30, "technical": 0.50, "volume": 0.20}

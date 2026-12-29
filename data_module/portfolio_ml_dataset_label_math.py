@@ -230,5 +230,3 @@ def _price_row_complete(row: sqlite3.Row) -> bool:
             ("close_int", "close_scale"),
         )
     )
-
-

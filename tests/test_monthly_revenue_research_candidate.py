@@ -125,6 +125,23 @@ def test_tpex_connection_reset_retries_once(tmp_path, monkeypatch, resets, expec
     assert bool(result["candidate_manifest_sha256"]) == (expected == "captured")
 
 
+def test_tpex_reset_then_timeout_has_one_additional_attempt(tmp_path, monkeypatch):
+    calls = []
+    def opener(request, *, timeout):
+        calls.append(timeout)
+        if len(calls) == 1:
+            raise capture_module.URLError(ConnectionResetError("reset"))
+        if len(calls) == 2:
+            raise TimeoutError("timeout")
+        return _Response(request.full_url, json.dumps([_row("6488")]).encode(), {"Content-Type": "application/json"})
+    errors = []
+    result, _, _ = capture_module._fetch_venue(
+        venue="tpex", request_url=OFFICIAL_OPENAPI_URLS["tpex"], opener=opener,
+        entity_read_limit=100000, retry_errors=errors,
+    )
+    assert result["status"] == "captured" and calls == [30, 15, 15] and len(errors) == 2
+
+
 def test_capture_creates_hash_bound_full_scope_candidate_and_preserves_preview_contract(
     tmp_path: Path, monkeypatch
 ) -> None:

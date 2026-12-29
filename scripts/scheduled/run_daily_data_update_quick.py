@@ -1030,13 +1030,13 @@ def _run_monthly_revenue_research_capture() -> dict[str, Any]:
             check=False,
             capture_output=True,
             text=True,
-            timeout=90,
+            timeout=120,
         )
     except subprocess.TimeoutExpired as exc:
         return {
             "status": "failed",
             "reason": "research_capture_timeout",
-            "timeout_seconds": 90,
+            "timeout_seconds": 120,
             "command": command,
             "stdout_tail": _bounded_process_text(exc.stdout),
             "stderr_tail": _bounded_process_text(exc.stderr),

@@ -187,3 +187,66 @@ def _safe_error(error: Exception) -> str:
         detail = detail[:217] + "..."
     # Error text from dependencies should never become a secret sink.
     return detail.replace("\x00", "?")
+
+
+def _publication_root_projection(
+    path: Path | None,
+) -> tuple[dict[str, object], list[str]]:
+    """檢查 durable publication root；不建立目錄或讀取來源資料。"""
+
+    if path is None:
+        return {
+            "configured": False,
+            "path": None,
+            "mode": "candidate_only_temp_output",
+        }, []
+    resolved = path.expanduser().resolve()
+    repository_output = Path(__file__).resolve().parents[2] / "output"
+    temp_root = Path(tempfile.gettempdir()).resolve()
+    allowed = False
+    persistence = ""
+    try:
+        resolved.relative_to(repository_output.resolve())
+        allowed = True
+        persistence = "repository_output_append_only_runs"
+    except ValueError:
+        try:
+            resolved.relative_to(temp_root)
+            allowed = True
+            persistence = "isolated_temp_append_only_runs"
+        except ValueError:
+            pass
+    blockers: list[str] = []
+    if not allowed:
+        blockers.append("publication_root_must_be_repo_output_or_os_temp")
+    if resolved.exists() and not resolved.is_dir():
+        blockers.append("publication_root_is_not_directory")
+    if path.expanduser().resolve() == Path.cwd().resolve():
+        blockers.append("publication_root_must_not_be_repository_root")
+    return {
+        "configured": True,
+        "path": str(resolved),
+        "mode": "immutable_run_directory",
+        "persistence": persistence or "rejected",
+    }, blockers
+
+
+def _prepare_publication_root(path: Path) -> Path:
+    projection, blockers = _publication_root_projection(path)
+    if blockers:
+        raise FormalDailyInputProducerError(
+            "publication root rejected:" + ",".join(blockers)
+        )
+    raw_path = projection.get("path")
+    if not isinstance(raw_path, str) or not raw_path:
+        raise FormalDailyInputProducerError("publication root path is invalid")
+    resolved = Path(raw_path)
+    try:
+        resolved.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise FormalDailyInputProducerError(
+            f"publication root cannot be created:{type(error).__name__}"
+        ) from error
+    if not resolved.is_dir():
+        raise FormalDailyInputProducerError("publication root is not a directory")
+    return resolved

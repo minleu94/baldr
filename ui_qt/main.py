@@ -55,7 +55,7 @@ def _default_theme_catalog_root(output_root: Path) -> Path:
     """選標準版本庫；不存在時只回退到已知的開發版 snapshots 位置。"""
     from ui_qt.main_window_paths import default_theme_catalog_root
 
-    return default_theme_catalog_root(output_root, repo_root=project_root)
+    return default_theme_catalog_root(output_root, repo_root=Path(__file__).resolve().parents[1])
 
 
 # 直接啟動桌面 App 時，在載入 Qt 與各服務前先裝上 crash hooks；單元測試匯入
@@ -181,6 +181,7 @@ from ui_qt.widgets.adaptive_workspace_stack import AdaptiveWorkspaceStack
 from ui_qt.widgets.layout_helpers import bounded_initial_window_geometry, set_scroll_content_constraints
 from ui_qt.widgets.text_sanitizer import sanitize_button_texts
 from ui_qt import main_window_paths as _mw_paths
+from ui_qt import main_window_realtime_sync as _mw_realtime
 from ui_qt import main_window_workbench_actions as _mw_workbench
 from ui_qt.main_window_coordinator import PRODUCT_ROUTES, WORKSPACE_DEFINITIONS, PRIMARY_NAVIGATION, resolve_workspace_key
 from ui_qt.main_window_navigation_returns import (
@@ -1610,192 +1611,89 @@ class MainWindow(QMainWindow):
         return resolve_theme_member_stock(self, context, stock_code)
 
     def _refresh_stock_lookup_watchlist(self, *, force: bool = True) -> None:
-        landing = getattr(self, "stock_lookup_landing", None)
-        if landing is None or not hasattr(landing, "set_watchlist_entries"):
-            return
-        if not force and not getattr(self, "_stock_lookup_watchlist_dirty", True):
-            return
-        sync_rail = getattr(self, "_sync_stock_research_quick_switch", None)
-        service = getattr(self, "watchlist_service", None)
-        if service is None or not callable(getattr(service, "get_stocks", None)):
-            landing.set_watchlist_entries(())
-            if callable(sync_rail):
-                sync_rail()
-            self._stock_lookup_watchlist_dirty = False
-            return
-        try:
-            entries = service.get_stocks()
-        except Exception as exc:
-            landing.set_watchlist_entries(
-                (),
-                error_message=str(exc).splitlines()[0] if str(exc) else type(exc).__name__,
-            )
-            self._stock_lookup_watchlist_dirty = True
-            if callable(sync_rail):
-                sync_rail()
-            return
-        directory = getattr(getattr(self, "product_shell", None), "_stock_directory_entries", ())
-        known_names: dict[str, set[str]] = {}
-        for entry in directory:
-            code = str(getattr(entry, "code", "") or "").strip()
-            name = str(getattr(entry, "name", "") or "").strip()
-            if code and name and name != code:
-                known_names.setdefault(code, set()).add(name)
-        for code, name, _date in getattr(landing, "_recent_entries", ()):
-            if code and name and name != code:
-                known_names.setdefault(code, set()).add(name)
-        projected = []
-        for entry in entries or ():
-            if not isinstance(entry, dict):
-                projected.append(entry)
-                continue
-            code = str(entry.get("stock_code") or entry.get("code") or "").strip()
-            name = str(entry.get("stock_name") or entry.get("name") or "").strip()
-            candidates = known_names.get(code, set())
-            if (not name or name == code or name.casefold() in {"none", "nan"}) and len(candidates) == 1:
-                entry = {**entry, "stock_name": next(iter(candidates))}
-            projected.append(entry)
-        landing.set_watchlist_entries(projected)
-        self._stock_lookup_watchlist_dirty = False
-        if callable(sync_rail):
-            sync_rail()
+        _mw_realtime.refresh_stock_lookup_watchlist(
+            force=force,
+            landing=getattr(self, "stock_lookup_landing", None),
+            dirty=bool(getattr(self, "_stock_lookup_watchlist_dirty", True)),
+            set_dirty=lambda value: setattr(self, "_stock_lookup_watchlist_dirty", value),
+            service=getattr(self, "watchlist_service", None),
+            product_shell=getattr(self, "product_shell", None),
+            sync_rail=getattr(self, "_sync_stock_research_quick_switch", None),
+        )
 
     def _sync_stock_research_quick_switch(self) -> None:
-        workspace = getattr(self, "stock_research_workspace", None)
-        landing = getattr(self, "stock_lookup_landing", None)
-        if workspace is None or landing is None or not hasattr(workspace, "set_quick_switch_entries"):
-            return
-        workspace.set_quick_switch_entries(
-            getattr(landing, "_recent_entries", ()),
-            getattr(landing, "_watchlist_entries", ()),
+        _mw_realtime.sync_stock_research_quick_switch(
+            workspace=getattr(self, "stock_research_workspace", None),
+            landing=getattr(self, "stock_lookup_landing", None),
         )
 
     def _on_realtime_watchlist_changed(self, group_id: str) -> None:
-        watchlist_view = getattr(self, "watchlist_view", None)
-        if watchlist_view is not None and hasattr(watchlist_view, "refresh_from_external"):
-            watchlist_view.refresh_from_external(group_id)
-        self._stock_lookup_watchlist_dirty = True
-        self._refresh_stock_lookup_watchlist(force=True)
+        def _mark_and_refresh() -> None:
+            self._stock_lookup_watchlist_dirty = True
+            self._refresh_stock_lookup_watchlist(force=True)
+
+        _mw_realtime.on_realtime_watchlist_changed(
+            group_id,
+            watchlist_view=getattr(self, "watchlist_view", None),
+            mark_dirty_and_refresh=_mark_and_refresh,
+        )
 
     def _cancel_pending_realtime_stock_sync(self) -> None:
-        timer = getattr(self, "_realtime_stock_sync_timer", None)
-        if timer is not None and timer.isActive():
-            timer.stop()
-        self._pending_realtime_stock_code = ""
+        _mw_realtime.cancel_pending_realtime_stock_sync(
+            timer=getattr(self, "_realtime_stock_sync_timer", None),
+            clear_pending_code=lambda: setattr(self, "_pending_realtime_stock_code", ""),
+        )
 
     def _flush_pending_realtime_stock_sync(self) -> None:
-        code = str(getattr(self, "_pending_realtime_stock_code", "") or "").strip()
-        self._pending_realtime_stock_code = ""
-        if not code or getattr(self, "_shutdown_close_requested", False):
-            return
-        view = getattr(self, "realtime_market_view", None)
-        stack = getattr(self, "workspace_stack", None)
-        workspace = getattr(self, "stock_research_workspace", None)
-        if view is None or stack is None or workspace is None or stack.currentWidget() is not workspace:
-            return
-        context = workspace.report_view.context
-        if (
-            workspace.content_stack.currentWidget() is workspace.general_report_page
-            and workspace.report_tabs.currentWidget() is workspace.report_view
-            and context is not None
-            and context.source_kind in {"explicit_latest_stock_research", "watchlist_current_stock_research"}
-            and context.stock_code == code
-        ):
-            view.show_stock(code)
+        _mw_realtime.flush_pending_realtime_stock_sync(
+            pending_code=str(getattr(self, "_pending_realtime_stock_code", "") or ""),
+            clear_pending_code=lambda: setattr(self, "_pending_realtime_stock_code", ""),
+            shutdown_requested=bool(getattr(self, "_shutdown_close_requested", False)),
+            realtime_view=getattr(self, "realtime_market_view", None),
+            workspace_stack=getattr(self, "workspace_stack", None),
+            stock_workspace=getattr(self, "stock_research_workspace", None),
+        )
 
     def _sync_realtime_market(self, *_args: object) -> None:
         """目前頁面共用一個行情服務，離頁時停止訂閱；實機切進個股頁採 80ms 延遲掛載避免切頁卡頓。"""
-        view = getattr(self, "realtime_market_view", None)
-        stack = getattr(self, "workspace_stack", None)
-        workspaces = getattr(self, "workspace_widgets", {})
-        if view is None or stack is None:
-            return
+        def _schedule(code: str) -> None:
+            self._pending_realtime_stock_code = code
+            timer = getattr(self, "_realtime_stock_sync_timer", None)
+            if timer is None:
+                timer = QTimer(self)
+                timer.setSingleShot(True)
+                timer.timeout.connect(self._flush_pending_realtime_stock_sync)
+                self._realtime_stock_sync_timer = timer
+            timer.start(80)
+
         cancel_fn = getattr(self, "_cancel_pending_realtime_stock_sync", None)
-        if getattr(self, "_shutdown_close_requested", False):
-            if callable(cancel_fn):
-                cancel_fn()
-            view.pause()
-            return
-        current = stack.currentWidget()
-        if current is workspaces.get("realtime_market"):
-            if callable(cancel_fn):
-                cancel_fn()
-            view.show_watchlist()
-            return
-        workspace = getattr(self, "stock_research_workspace", None)
-        if workspace is not None and current is workspace:
-            context = workspace.report_view.context
-            if (workspace.content_stack.currentWidget() is workspace.general_report_page
-                    and workspace.report_tabs.currentWidget() is workspace.report_view
-                    and context is not None
-                    and context.source_kind in {"explicit_latest_stock_research", "watchlist_current_stock_research"}
-                    and context.stock_code):
-                if isinstance(self, QMainWindow):
-                    view.prepare_stock(context.stock_code)
-                    self._pending_realtime_stock_code = context.stock_code
-                    timer = getattr(self, "_realtime_stock_sync_timer", None)
-                    if timer is None:
-                        timer = QTimer(self)
-                        timer.setSingleShot(True)
-                        timer.timeout.connect(self._flush_pending_realtime_stock_sync)
-                        self._realtime_stock_sync_timer = timer
-                    timer.start(80)
-                else:
-                    view.show_stock(context.stock_code)
-                return
-        if callable(cancel_fn):
-            cancel_fn()
-        view.pause()
+        _mw_realtime.sync_realtime_market(
+            realtime_view=getattr(self, "realtime_market_view", None),
+            workspace_stack=getattr(self, "workspace_stack", None),
+            workspace_widgets=getattr(self, "workspace_widgets", {}),
+            stock_workspace=getattr(self, "stock_research_workspace", None),
+            shutdown_requested=bool(getattr(self, "_shutdown_close_requested", False)),
+            debounce_in_qt=isinstance(self, QMainWindow),
+            cancel_pending=cancel_fn if callable(cancel_fn) else (lambda: None),
+            schedule_debounced_stock=_schedule,
+        )
 
     def _offer_personal_h20_product(self, report: object) -> None:
         """一般報告不自動複製大型保存來源；明選 H20 保存來源仍依原契約核驗。"""
-        workspace = getattr(self, "stock_research_workspace", None)
-        view = getattr(workspace, "report_view", None)
-        context = getattr(view, "_loaded_request_context", None)
-        if getattr(context, "source_kind", None) in {
-            "personal_h20_research_bookmark", "personal_h20_saved_cohort",
-        }:
-            self._load_personal_h20_product(report)
-        elif view is not None and getattr(view, "_loaded_report", None) is report:
-            view.personal_h20_label.setText("個人 H20 模型：尚未核驗；可按下方按鈕讀取保存預測。")
+        _mw_realtime.offer_personal_h20_product(
+            report,
+            workspace=getattr(self, "stock_research_workspace", None),
+            load_product=self._load_personal_h20_product,
+        )
 
     def _record_stock_lookup_recent_report(self, report: object) -> None:
-        code = str(getattr(report, "stock_code", "") or "").strip()
-        if not code:
-            return
-        name = str(getattr(report, "stock_name", "") or "").strip()
-        points = getattr(report, "price_points", ()) or ()
-        data_date = (
-            str(getattr(points[-1], "data_date", "") or "").strip()
-            if points
-            else ""
+        _mw_realtime.record_stock_lookup_recent_report(
+            report,
+            store=getattr(self, "research_session_store", None),
+            landing=getattr(self, "stock_lookup_landing", None),
+            workspace=self.stock_research_workspace,
+            sync_quick_switch=getattr(self, "_sync_stock_research_quick_switch", None),
         )
-        store = getattr(self, "research_session_store", None)
-        if store is not None:
-            getter = getattr(store, "get_snapshot", None)
-            snap = getter() if callable(getter) else getattr(store, "_snapshot", None)
-            current_context = getattr(snap, "stock_context", None)
-            if snap is None or snap.active_symbol != code or current_context is None:
-                store.set_stock_context(
-                    ResearchStockContextDTO(
-                        stock_code=code,
-                        stock_name=name,
-                        data_date=data_date or str(getattr(report, "as_of", "") or ""),
-                    ),
-                    source="stock_workspace",
-                )
-            elif not current_context.stock_name and name:
-                store.set_stock_context(dataclass_replace(current_context, stock_name=name), source="stock_workspace")
-        landing = getattr(self, "stock_lookup_landing", None)
-        if landing is None or not hasattr(landing, "record_recent_query"):
-            return
-        context = self.stock_research_workspace.report_view.loaded_request_context
-        if context is None or context.source_kind != "explicit_latest_stock_research":
-            return
-        landing.record_recent_query(code, name, data_date=data_date)
-        sync_qs = getattr(self, "_sync_stock_research_quick_switch", None)
-        if callable(sync_qs):
-            sync_qs()
 
     def _open_stock_research_context(self, value: object) -> None:
         """接收保存結果／觀察清單的下鑽 context 並開啟單股研究頁。"""

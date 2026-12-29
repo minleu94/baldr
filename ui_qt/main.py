@@ -1835,275 +1835,60 @@ class MainWindow(QMainWindow):
 
     def _favorite_stock_detail(self, value: object) -> None:
         """純自選只保存代號與名稱；不把研究脈絡降格成研究書籤。"""
-        from ui_qt.workers.task_worker import TaskWorker
 
-        workspace = self.stock_research_workspace
-        service = self.watchlist_service
-        if (type(value) is not ResearchStockContextDTO or service is None
-                or getattr(self, "_shutdown_close_requested", False)
-                or value != workspace._active_detail_context()):
-            return
-        previous = getattr(self, "_detail_favorite_worker", None)
-        if previous is not None and previous.isRunning():
-            self.statusBar().showMessage("純自選保存中，請等候完成。")
-            return
-        worker = TaskWorker(service.add_stocks, [
-            {"stock_code": value.stock_code, "stock_name": value.stock_name},
-        ], source="manual", watchlist_id="default")
-        self._detail_favorite_worker = worker
+        from ui_qt.main_window_bookmarks_timeline import favorite_stock_detail
 
-        def finished(count: object) -> None:
-            if not getattr(self, "_shutdown_close_requested", False):
-                self._stock_lookup_watchlist_dirty = True
-                self._refresh_stock_lookup_watchlist(force=True)
-                self.statusBar().showMessage(f"{value.stock_code} 純自選已處理（新增 {count}）；原研究條件需另存研究書籤。")
-
-        def cleanup() -> None:
-            if getattr(self, "_detail_favorite_worker", None) is worker:
-                self._detail_favorite_worker = None
-            worker.deleteLater()
-
-        worker.finished.connect(finished)
-        worker.error.connect(lambda message: self.statusBar().showMessage("純自選未保存：" + str(message).splitlines()[0]))
-        worker.native_thread_finished.connect(cleanup)
-        worker.start()
+        favorite_stock_detail(self, value)
 
     def _prepare_stock_detail_backtest(self, value: object) -> None:
-        workspace = self.stock_research_workspace
-        if (type(value) is not ResearchStockContextDTO
-                or value != workspace._live_general_backtest_context()
-                or getattr(self, "_shutdown_close_requested", False)):
-            return
-        if self.backtest_view.prepare_stock_research(value):
-            self.product_shell.activate_route("backtests")
-            self.statusBar().showMessage("只預填單股代號；請檢查回測自身資料、期間與成本後執行。")
-        else:
-            self.statusBar().showMessage("回測頁尚忙或一般來源不符；未變更設定。")
+        from ui_qt.main_window_bookmarks_timeline import prepare_stock_detail_backtest
+
+        prepare_stock_detail_backtest(self, value)
 
     def _compare_price_stock_detail(self, value: object) -> None:
         """只把目前原頁可重建的精確選取加入其既有比較籃。"""
-        from app_module.daily_market_technical_universe_price_comparison_v1 import DailyMarketTechnicalUniversePriceSelectionV1
 
-        workspace = self.stock_research_workspace
-        daily = self.recommendation_view.daily_market_research_view
-        view = daily.technical_price_view
-        if (type(value) is not DailyMarketTechnicalUniversePriceSelectionV1
-                or getattr(self, "_shutdown_close_requested", False)
-                or not workspace._is_price_research_active()
-                or value != getattr(workspace.price_research_view, "_origin_selection", None)
-                or view.busy):
-            return
-        state = view._state
-        try:
-            current = DailyMarketTechnicalUniversePriceSelectionV1.from_page(state.query, state.page, value.stock_code)
-            if current.to_dict() != value.to_dict():
-                raise ValueError("原查詢與選取已改變")
-        except (AttributeError, TypeError, ValueError):
-            self.statusBar().showMessage("原比較頁身份已改變；請先返回原來源再加入比較，未用同股其他版本替代。")
-            return
-        for row in range(view.results_model.rowCount()):
-            item = view.results_model.row_at(row)
-            if item.technical_row.stock_code == value.stock_code:
-                view.table.setCurrentIndex(view.results_model.index(row, 0))
-                view.add_selected_to_comparison()
-                self.statusBar().showMessage(view.status.text())
-                return
+        from ui_qt.main_window_bookmarks_timeline import compare_price_stock_detail
+
+        compare_price_stock_detail(self, value)
 
     def _open_timeline_legacy(self, tab_key: str) -> None:
         """沿同一 Portfolio 服務保留原筆記編輯與生命週期研究。"""
-        view = self.portfolio_view
-        select = getattr(view, "select_v2_section", None)
-        if tab_key not in {"journal", "lifecycle"} or not callable(select):
-            return
-        focused = QApplication.focusWidget()
-        timeline = self.research_timeline_view
-        self.product_shell._timeline_return_focus = (
-            focused if focused is not None and timeline.isAncestorOf(focused) else timeline.entries_table
-        )
-        if select("journal"):
-            self._select_main_workspace("portfolio")
-            view._set_portfolio_detail_tab(tab_key)
-            self.product_shell.portfolio_section_changed("journal")
-            self.product_shell._timeline_legacy_open = True
-            self.product_shell._refresh_navigation()
+
+        from ui_qt.main_window_bookmarks_timeline import open_timeline_legacy
+
+        open_timeline_legacy(self, tab_key)
 
     def _open_recent_research(self, value: object) -> None:
-        if type(value) is not ResearchTimelineEntry or getattr(self, "_shutdown_close_requested", False):
-            return
-        if self.research_timeline_view.select_entry(value):
-            self.product_shell.activate_route("journal")
-        else:
-            self.statusBar().showMessage("研究時間軸已重新讀取，原首頁項目不再是目前選取；請到時間軸明選。")
+        from ui_qt.main_window_bookmarks_timeline import open_recent_research
+
+        open_recent_research(self, value)
 
     def _open_recent_report_original(self, value: object) -> None:
         """首頁明選保存報告；沿原時間軸核驗，返回仍回原首頁。"""
-        if (type(value) is not ResearchTimelineEntry
-                or getattr(self, "_shutdown_close_requested", False)
-                or value.kind != "report" or not isinstance(value.data_date, str)
-                or not value.data_date.strip() or not isinstance(value.source_identity, str)
-                or not value.source_identity.strip()):
-            return
-        if not self.research_timeline_view.select_entry(value):
-            self.statusBar().showMessage("研究時間軸已重新讀取，原首頁項目不再是目前選取；請到時間軸明選。")
-            return
-        self.product_shell.activate_route("journal")
-        self._open_timeline_original(value, return_route="overview")
+
+        from ui_qt.main_window_bookmarks_timeline import open_recent_report_original
+
+        open_recent_report_original(self, value)
 
     def _timeline_evidence_workspace_changed(self, _index: int) -> None:
-        timeline = getattr(self, "research_timeline_view", None)
-        if (timeline is None or getattr(self, "_shutdown_close_requested", False)
-                or self.workspace_stack.currentWidget() is self.workspace_widgets["research_timeline"]):
-            return
-        timeline.invalidate_evidence_comparison()
-        dialog = getattr(self, "_research_paper_prerequisite_dialog", None)
-        if dialog is not None:
-            dialog.close()
-        worker = getattr(self, "_timeline_comparison_worker", None)
-        if worker is not None and worker.isRunning():
-            worker.cancel(cooperative=True, wait=False)
+        from ui_qt.main_window_bookmarks_timeline import timeline_evidence_workspace_changed
+
+        timeline_evidence_workspace_changed(self, _index)
 
     def _compare_timeline_evidence(self, value: object) -> None:
         """明選後背景讀取獨立現況；不替換原筆記、日期或來源脈絡。"""
-        from ui_qt.workers.task_worker import TaskWorker
 
-        if type(value) is not ResearchTimelineEntry or getattr(self, "_shutdown_close_requested", False):
-            return
-        timeline = self.research_timeline_view
-        if (timeline.selected_entry is not value
-                or self.workspace_stack.currentWidget() is not self.workspace_widgets["research_timeline"]):
-            timeline.set_evidence_comparison_error(value, "請在研究時間軸明選原筆記後重新對照。")
-            return
-        revision = timeline.evidence_comparison_revision
-        catalog_view = getattr(self, "industry_theme_map_view", None)
-        catalog_root = getattr(catalog_view, "_catalog_root", None)
-        if not isinstance(catalog_root, Path):
-            catalog_root = None
-        previous = getattr(self, "_timeline_comparison_worker", None)
-        if previous is not None and previous.isRunning():
-            previous.cancel(cooperative=True, wait=False)
-        worker = TaskWorker(
-            self.research_evidence_comparison_service.read, value,
-            theme_catalog_root=catalog_root,
-        )
-        self._timeline_comparison_worker = worker
-        workers = getattr(self, "_timeline_comparison_workers", None)
-        if workers is None:
-            workers = self._timeline_comparison_workers = set()
-        workers.add(worker)
+        from ui_qt.main_window_bookmarks_timeline import compare_timeline_evidence
 
-        def current() -> bool:
-            return (not getattr(self, "_shutdown_close_requested", False)
-                    and getattr(self, "_timeline_comparison_worker", None) is worker
-                    and timeline.selected_entry is value
-                    and timeline.evidence_comparison_revision == revision)
-
-        def failed(message: str) -> None:
-            if current():
-                timeline.set_evidence_comparison_error(
-                    value, str(message).splitlines()[0], expected_revision=revision,
-                )
-
-        def apply(result: object) -> None:
-            if not current():
-                return
-            if self.workspace_stack.currentWidget() is not self.workspace_widgets["research_timeline"]:
-                failed("已離開研究時間軸；返回後請重新對照。")
-            elif value.kind == "theme" and getattr(catalog_view, "_catalog_root", None) != catalog_root:
-                failed("題材版本目錄已變更；請重新對照。")
-            elif type(result) is ResearchEvidenceComparison:
-                timeline.set_evidence_comparison(value, result, expected_revision=revision)
-            else:
-                failed("唯讀對照回傳型別無效。")
-
-        def cleanup() -> None:
-            workers.discard(worker)
-            if getattr(self, "_timeline_comparison_worker", None) is worker:
-                self._timeline_comparison_worker = None
-            worker.deleteLater()
-
-        worker.finished.connect(apply)
-        worker.error.connect(failed)
-        worker.cancelled.connect(lambda: failed("讀取已取消；可重新對照。"))
-        worker.native_thread_finished.connect(cleanup)
-        worker.start()
+        compare_timeline_evidence(self, value)
 
     def _check_timeline_paper_prerequisites(self, value: object) -> None:
         """重核原件後，依明選證據開啟人工確認模擬或既有前置檢查。"""
-        if type(value) is not ResearchTimelineEntry or getattr(self, "_shutdown_close_requested", False):
-            return
-        timeline = self.research_timeline_view
-        if (timeline.selected_entry is not value
-                or self.workspace_stack.currentWidget() is not self.workspace_widgets["research_timeline"]):
-            return
-        revision = timeline.evidence_comparison_revision
 
-        def current() -> bool:
-            return (not getattr(self, "_shutdown_close_requested", False)
-                    and timeline.selected_entry is value
-                    and timeline.evidence_comparison_revision == revision
-                    and self.workspace_stack.currentWidget() is self.workspace_widgets["research_timeline"])
+        from ui_qt.main_window_bookmarks_timeline import check_timeline_paper_prerequisites
 
-        def apply(result: object) -> None:
-            if not current() or not isinstance(result, tuple) or len(result) != 2:
-                return
-            from app_module.research_paper_ui_composition import configured_research_paper_simulation
-            from ui_qt.widgets.research_paper_prerequisite_dialog import ResearchPaperPrerequisiteDialog
-
-            inputs = getattr(self, "paper_checkpoint_account_inputs", None)
-            try:
-                composition = configured_research_paper_simulation(
-                    settings=self.application_settings, entry=value,
-                    timeline_service=self.research_timeline_service,
-                    account_service=getattr(self, "paper_checkpoint_account_service", None),
-                    personal_paths=getattr(inputs, "personal_paths", None),
-                    protected_roots=(Path(self.config.data_root), Path(self.config.output_root),
-                                     self.application_settings.resource_root),
-                )
-            except (OSError, TypeError, ValueError) as exc:
-                self.statusBar().showMessage(f"Paper 證據設定無法核驗：{str(exc).splitlines()[0]}")
-                return
-
-            previous = getattr(self, "_research_paper_prerequisite_dialog", None)
-            if previous is not None:
-                previous.close()
-                if previous.isVisible():
-                    self.statusBar().showMessage("原 Paper 模擬仍在執行，請待保存核驗完成。")
-                    return
-            dialog: Any
-            if composition is None:
-                dialog = ResearchPaperPrerequisiteDialog(value, parent=self)
-            else:
-                from ui_qt.widgets.research_paper_simulation_dialog import ResearchPaperSimulationDialog
-
-                dialog = ResearchPaperSimulationDialog(
-                    value, composition.provider, composition.producer_factory, parent=self,
-                )
-            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-            self._research_paper_prerequisite_dialog = dialog
-
-            def closed(_result: int) -> None:
-                if getattr(self, "_research_paper_prerequisite_dialog", None) is dialog:
-                    self._research_paper_prerequisite_dialog = None
-
-            def open_paper_status() -> None:
-                if current() and getattr(self, "_research_paper_prerequisite_dialog", None) is dialog:
-                    dialog.close()
-                    self.product_shell.activate_route("paper")
-
-            dialog.finished.connect(closed)
-            dialog.paperStatusRequested.connect(open_paper_status)
-            if composition is not None:
-                def produced(_result: object) -> None:
-                    if current():
-                        self.statusBar().showMessage("Paper 模擬已保存到原帳本；研究原件與 Forward 資格維持原狀。")
-
-                dialog.paperProduced.connect(produced)
-                dialog.returnToEntryRequested.connect(
-                    lambda original: timeline.select_entry(original) if current() and original is value else None
-                )
-            dialog.open()
-
-        self._verify_timeline_entry(value, apply, evidence_baseline=True)
+        check_timeline_paper_prerequisites(self, value)
 
     def _verify_timeline_entry(self, entry: ResearchTimelineEntry, completed, *, evidence_baseline: bool = False) -> None:
         """同一 reader 背景重核原件；晚到或關閉回傳不改畫面。"""
@@ -2113,74 +1898,15 @@ class MainWindow(QMainWindow):
 
     def _start_original_verification(self, reader, arguments: tuple, completed) -> None:
         """原件回訪共用同一可取消、可收尾的背景讀取生命週期。"""
-        from ui_qt.workers.task_worker import TaskWorker
 
-        if getattr(self, "_shutdown_close_requested", False):
-            return
-        previous = getattr(self, "_timeline_original_worker", None)
-        if previous is not None and previous.isRunning():
-            previous.cancel(cooperative=True, wait=False)
-        worker = TaskWorker(reader, *arguments)
-        self._timeline_original_worker = worker
-        workers = getattr(self, "_timeline_original_workers", None)
-        if workers is None:
-            workers = self._timeline_original_workers = set()
-        workers.add(worker)
+        from ui_qt.main_window_bookmarks_timeline import start_original_verification
 
-        def current() -> bool:
-            return (not getattr(self, "_shutdown_close_requested", False)
-                    and getattr(self, "_timeline_original_worker", None) is worker)
-
-        def apply(value: object) -> None:
-            if current():
-                completed(value)
-
-        def failed(message: str) -> None:
-            if current():
-                self.statusBar().showMessage("原版本回訪未完成；保留原畫面：" + str(message).splitlines()[0])
-
-        def cleanup() -> None:
-            workers.discard(worker)
-            if getattr(self, "_timeline_original_worker", None) is worker:
-                self._timeline_original_worker = None
-            worker.deleteLater()
-
-        worker.finished.connect(apply)
-        worker.error.connect(failed)
-        worker.native_thread_finished.connect(cleanup)
-        self.statusBar().showMessage("正在重新核對所選筆記、修訂與原來源…")
-        worker.start()
+        start_original_verification(self, reader, arguments, completed)
 
     def _open_timeline_original(self, value: object, *, return_route: str = "journal") -> None:
-        if (type(value) is not ResearchTimelineEntry or return_route not in {"journal", "overview"}
-                or (return_route == "overview" and (value.kind != "report"
-                    or not isinstance(value.data_date, str) or not value.data_date.strip()
-                    or not isinstance(value.source_identity, str) or not value.source_identity.strip()))):
-            return
-        entry = value
-        timeline = self.research_timeline_view
+        from ui_qt.main_window_bookmarks_timeline import open_timeline_original
 
-        def apply(result: object) -> None:
-            if (timeline._selected is not entry
-                    or self.workspace_stack.currentWidget() is not self.workspace_widgets["research_timeline"]):
-                return
-            if not isinstance(result, tuple) or len(result) != 2:
-                return
-            note, price_state = result
-            self._timeline_detail_view_state = timeline.capture_view_state()
-            self._timeline_detail_entry = None
-            if entry.kind == "report":
-                self.stock_research_workspace.show_saved_report_snapshot(note.snapshot)
-                self._select_main_workspace("stock_research")
-                self._timeline_detail_entry = entry
-                self.product_shell.set_detail_origin(return_route)
-            elif entry.kind == "price":
-                self._timeline_pending_price_entry = entry
-                self._open_price_bookmark_state(price_state)
-            elif entry.kind == "theme":
-                self._open_theme_note_snapshot(note.snapshot_identity_sha256)
-
-        self._verify_timeline_entry(entry, apply)
+        open_timeline_original(self, value, return_route=return_route)
 
     def _return_from_timeline_detail(self) -> bool:
         """保存詳情返回前核原筆記；不以同股其他版本替代選取。"""
@@ -2527,70 +2253,10 @@ class MainWindow(QMainWindow):
 
     def _save_technical_official_bookmark(self, value: object) -> None:
         """保存原查詢收藏；成功後刷新觀察清單，不產生最新研究。"""
-        from app_module.daily_market_technical_official_disposition_bookmark_v1 import (
-            DailyMarketTechnicalOfficialDispositionBookmarkV1,
-        )
-        from ui_qt.workers.task_worker import TaskWorker
-        from app_module.daily_market_technical_official_disposition_ma_bookmark_v1 import (
-            DailyMarketTechnicalOfficialDispositionMaBookmarkV1,
-        )
-        from app_module.daily_market_technical_official_disposition_revenue_bookmark_v1 import (
-            DailyMarketTechnicalOfficialDispositionRevenueBookmarkV1,
-        )
-        from app_module.daily_market_technical_official_disposition_revenue_bookmark_v2 import DailyMarketTechnicalOfficialDispositionRevenueBookmarkV2
-        from app_module.daily_market_technical_official_disposition_revenue_archived_bookmark_v3 import DailyMarketTechnicalOfficialDispositionRevenueArchivedBookmarkV3
-        if type(value) not in (
-            DailyMarketTechnicalOfficialDispositionBookmarkV1,
-            DailyMarketTechnicalOfficialDispositionMaBookmarkV1,
-            DailyMarketTechnicalOfficialDispositionRevenueBookmarkV1,
-            DailyMarketTechnicalOfficialDispositionRevenueBookmarkV2,
-            DailyMarketTechnicalOfficialDispositionRevenueArchivedBookmarkV3,
-        ):
-            return
-        service = getattr(self, "watchlist_service", None)
-        if service is None or getattr(self, "_shutdown_close_requested", False):
-            return
-        view = (
-            self.technical_official_revenue_research_view
-            if type(value) in (DailyMarketTechnicalOfficialDispositionRevenueBookmarkV1, DailyMarketTechnicalOfficialDispositionRevenueBookmarkV2, DailyMarketTechnicalOfficialDispositionRevenueArchivedBookmarkV3)
-            else
-            self.technical_official_ma_research_view
-            if type(value) is DailyMarketTechnicalOfficialDispositionMaBookmarkV1
-            else self.technical_official_research_view
-        )
-        worker = TaskWorker(service.add_research_bookmark, value)
-        workers = getattr(self, "_technical_official_bookmark_workers", None)
-        if workers is None:
-            workers = set()
-            self._technical_official_bookmark_workers = workers
-        workers.add(worker)
-        view.bookmark_button.setEnabled(False)
-        def completed(result: object) -> None:
-            if getattr(self, "_shutdown_close_requested", False):
-                return
-            view.bookmark_button.setEnabled(True)
-            message = f"股票 {value.stock_code} 的原研究收藏：{getattr(result, 'message', '收藏結果未提供')}"
-            view.status_label.setText(message)
-            self.statusBar().showMessage(message)
-            watchlist = getattr(self, "watchlist_view", None)
-            refresh = getattr(watchlist, "_load_watchlist", None)
-            if callable(refresh):
-                refresh()
-        worker.finished.connect(completed)
-        def failed(message: str) -> None:
-            if getattr(self, "_shutdown_close_requested", False):
-                return
-            view.status_label.setText(f"收藏失敗：{message}")
-            self.statusBar().showMessage(f"收藏失敗：{message}")
-        def native_finished() -> None:
-            if not getattr(self, "_shutdown_close_requested", False):
-                view.bookmark_button.setEnabled(True)
-        worker.error.connect(failed)
-        worker.native_thread_finished.connect(native_finished)
-        worker.native_thread_finished.connect(lambda: workers.discard(worker))
-        worker.native_thread_finished.connect(worker.deleteLater)
-        # 本視窗強引用保留到原生終態；全域registry供Main關閉gate核對。
-        worker.start()
+
+        from ui_qt.main_window_bookmarks_timeline import save_technical_official_bookmark
+
+        save_technical_official_bookmark(self, value)
 
     def _connect_daily_market_cohort_view(self, recommendation, market_tabs) -> None:
         """盤勢讀名單的同一 verified snapshot，不另啟日期不同的計算。"""
@@ -2602,372 +2268,80 @@ class MainWindow(QMainWindow):
     def _connect_research_bookmark_routes(self, recommendation, watchlist) -> None:
         """收藏通知只刷新觀察清單；最新研究必須由使用者另行要求。"""
 
-        daily = recommendation.daily_market_research_view
-        daily.bookmarkSaved.connect(lambda *_args: watchlist._load_watchlist())
-        watchlist.latestResearchRequested.connect(self._open_latest_bookmark_research)
-        watchlist.technicalBookmarkStateReady.connect(self._open_technical_bookmark_state)
-        watchlist.technicalPriceBookmarkStateReady.connect(self._open_price_bookmark_state)
-        watchlist.technicalOfficialBookmarkReady.connect(self._open_technical_official_bookmark)
-        watchlist.technicalOfficialMaBookmarkReady.connect(self._open_technical_official_ma_bookmark)
-        watchlist.technicalOfficialRevenueBookmarkReady.connect(self._open_technical_official_revenue_bookmark)
-        # 僅在 Watchlist 完成專屬 typed decode 後接收；不使用舊 decoder。
-        composite_ready = getattr(watchlist, "technicalCompositeBookmarkReady", None)
-        if callable(getattr(composite_ready, "connect", None)):
-            composite_ready.connect(self._open_composite_research_bookmark)
+        from ui_qt.main_window_bookmarks_timeline import connect_research_bookmark_routes
+
+        connect_research_bookmark_routes(self, recommendation, watchlist)
 
     def _save_composite_research_bookmark(self, value: object) -> None:
-        from app_module.daily_market_technical_official_disposition_composite_bookmark_storage_v1 import (
-            DailyMarketTechnicalOfficialDispositionCompositeViewBookmarkEnvelopeV1,
-        )
-        from app_module.daily_market_technical_official_disposition_composite_bookmark_storage_v2 import (
-            DailyMarketTechnicalOfficialDispositionCompositeViewBookmarkEnvelopeV2,
-        )
-        from ui_qt.workers.task_worker import TaskWorker
-        if type(value) is DailyMarketTechnicalOfficialDispositionCompositeViewBookmarkEnvelopeV2:
-            writer_name = "add_composite_research_bookmark_v2"
-            reader_name = "read_composite_research_bookmark_v2"
-            view_name = "technical_official_composite_price_research_view"
-        elif type(value) is DailyMarketTechnicalOfficialDispositionCompositeViewBookmarkEnvelopeV1:
-            writer_name = "add_composite_research_bookmark"
-            reader_name = "read_composite_research_bookmark"
-            view_name = "technical_official_composite_research_view"
-        else:
-            return
-        service = getattr(self, "watchlist_service", None)
-        watchlist = getattr(self, "watchlist_view", None)
-        writer = getattr(service, writer_name, None)
-        reader = getattr(service, reader_name, None)
-        signal = getattr(watchlist, "technicalCompositeBookmarkReady", None)
-        view = getattr(self, view_name, None)
-        if (not callable(writer) or not callable(reader)
-                or not callable(getattr(signal, "connect", None))
-                or view is None or getattr(self, "_shutdown_close_requested", False)):
-            if view is not None:
-                view.status_label.setText("複合收藏未保存：Watchlist typed storage／decode 路由未就緒。")
-            return
-        worker = TaskWorker(writer, value)
-        workers = getattr(self, "_technical_official_bookmark_workers", None)
-        if workers is None:
-            workers = set()
-            self._technical_official_bookmark_workers = workers
-        workers.add(worker)
-        view.bookmark_button.setEnabled(False)
-        def completed(result: object) -> None:
-            if getattr(self, "_shutdown_close_requested", False):
-                return
-            view.bookmark_button.setEnabled(True)
-            message = getattr(result, "message", "複合收藏結果未提供")
-            view.status_label.setText(f"複合研究收藏：{message}")
-            refresh = getattr(watchlist, "_load_watchlist", None)
-            if callable(refresh):
-                refresh()
-        def failed(message: str) -> None:
-            if not getattr(self, "_shutdown_close_requested", False):
-                view.status_label.setText(f"複合收藏失敗：{message}")
-        def native_finished() -> None:
-            if not getattr(self, "_shutdown_close_requested", False):
-                view.bookmark_button.setEnabled(True)
-        worker.finished.connect(completed)
-        worker.error.connect(failed)
-        worker.native_thread_finished.connect(native_finished)
-        worker.native_thread_finished.connect(lambda: workers.discard(worker))
-        worker.native_thread_finished.connect(worker.deleteLater)
-        worker.start()
+        from ui_qt.main_window_bookmarks_timeline import save_composite_research_bookmark
+
+        save_composite_research_bookmark(self, value)
 
     def _open_composite_research_bookmark(self, value: object) -> None:
-        from app_module.daily_market_technical_official_disposition_composite_bookmark_storage_v1 import (
-            DailyMarketTechnicalOfficialDispositionCompositeViewBookmarkEnvelopeV1,
-        )
-        from app_module.daily_market_technical_official_disposition_composite_bookmark_storage_v2 import (
-            DailyMarketTechnicalOfficialDispositionCompositeViewBookmarkEnvelopeV2,
-        )
-        if type(value) is DailyMarketTechnicalOfficialDispositionCompositeViewBookmarkEnvelopeV2:
-            view_name = "technical_official_composite_price_research_view"
-        elif type(value) is DailyMarketTechnicalOfficialDispositionCompositeViewBookmarkEnvelopeV1:
-            view_name = "technical_official_composite_research_view"
-        else:
-            return
-        view = getattr(self, view_name, None)
-        if view is None or getattr(self, "_shutdown_close_requested", False):
-            return
-        if not view.restore_bookmark(value):
-            return
-        recommendation = getattr(self, "workspace_widgets", {}).get("recommendation")
-        tabs = getattr(recommendation, "result_source_tabs", None)
-        if tabs is not None:
-            tabs.setCurrentWidget(view)
-        self._select_main_workspace("recommendation")
+        from ui_qt.main_window_bookmarks_timeline import open_composite_research_bookmark
+
+        open_composite_research_bookmark(self, value)
 
     def _open_technical_official_revenue_bookmark(self, value: object) -> None:
         """沿原月營收收藏核驗，保留來源、篩選與原結果頁。"""
-        from app_module.daily_market_technical_official_disposition_revenue_bookmark_v1 import (
-            DailyMarketTechnicalOfficialDispositionRevenueBookmarkV1,
-        )
-        from app_module.daily_market_technical_official_disposition_revenue_bookmark_v2 import DailyMarketTechnicalOfficialDispositionRevenueBookmarkV2
-        from app_module.daily_market_technical_official_disposition_revenue_archived_bookmark_v3 import DailyMarketTechnicalOfficialDispositionRevenueArchivedBookmarkV3
-        if (type(value) not in (DailyMarketTechnicalOfficialDispositionRevenueBookmarkV1, DailyMarketTechnicalOfficialDispositionRevenueBookmarkV2, DailyMarketTechnicalOfficialDispositionRevenueArchivedBookmarkV3)
-                or getattr(self, "_shutdown_close_requested", False)):
-            return
-        view = getattr(self, "technical_official_revenue_research_view", None)
-        if view is None:
-            return
-        if isinstance(value, (DailyMarketTechnicalOfficialDispositionRevenueBookmarkV2, DailyMarketTechnicalOfficialDispositionRevenueArchivedBookmarkV3)):
-            service = getattr(self, "watchlist_service", None)
-            if service is None:
-                return
-            try:
-                saved = service.get_research_bookmark(value.bookmark_id)
-                if not isinstance(saved, (DailyMarketTechnicalOfficialDispositionRevenueBookmarkV2, DailyMarketTechnicalOfficialDispositionRevenueArchivedBookmarkV3)) or type(saved) is not type(value) or saved.to_dict() != value.to_dict():
-                    raise ValueError("每日月營收收藏與實際保存內容不符")
-            except (TypeError, ValueError) as exc:
-                self.statusBar().showMessage(f"每日月營收收藏無法核驗：{exc}")
-                return
-        if not view.restore_bookmark(value):
-            self.statusBar().showMessage("月營收研究頁尚忙；原研究保留，請稍後重開收藏。")
-            return
-        self._select_main_workspace("recommendation")
-        self.recommendation_view.result_source_tabs.setCurrentWidget(view)
+
+        from ui_qt.main_window_bookmarks_timeline import open_technical_official_revenue_bookmark
+
+        open_technical_official_revenue_bookmark(self, value)
 
     def _open_technical_official_ma_bookmark(self, value: object) -> None:
         """專用 MA 頁一次核驗原收藏，保留同源查詢與跨頁比較。"""
-        from app_module.daily_market_technical_official_disposition_ma_bookmark_v1 import (
-            DailyMarketTechnicalOfficialDispositionMaBookmarkV1,
-        )
-        if (type(value) is not DailyMarketTechnicalOfficialDispositionMaBookmarkV1
-                or getattr(self, "_shutdown_close_requested", False)):
-            return
-        view = getattr(self, "technical_official_ma_research_view", None)
-        if view is None:
-            return
-        if not view.restore_bookmark(value):
-            self.statusBar().showMessage("四均線研究頁尚忙；原研究保留，請稍後重開收藏。")
-            return
-        self._select_main_workspace("recommendation")
-        self.recommendation_view.result_source_tabs.setCurrentWidget(view)
+
+        from ui_qt.main_window_bookmarks_timeline import open_technical_official_ma_bookmark
+
+        open_technical_official_ma_bookmark(self, value)
 
     def _open_price_bookmark_state(self, value: object) -> None:
         """交接同次收藏核驗的價格頁，不再重開第二遍來源。"""
-        from app_module.daily_market_technical_universe_price_bookmark_v1 import (
-            DailyMarketTechnicalUniversePriceBookmarkStateV1,
-        )
-        if (type(value) is not DailyMarketTechnicalUniversePriceBookmarkStateV1
-                or getattr(self, "_shutdown_close_requested", False)):
-            return
-        recommendation = getattr(self, "recommendation_view", None)
-        daily = getattr(recommendation, "daily_market_research_view", None)
-        view = getattr(daily, "technical_price_view", None)
-        if view is None or getattr(daily, "_shutting_down", True):
-            return
-        if not view.restore_bookmark_state(value):
-            self.statusBar().showMessage("價格研究頁尚忙或來源不符；原表格保留，請稍後重新核驗收藏。")
-            return
-        self._select_main_workspace("recommendation")
-        recommendation.result_source_tabs.setCurrentWidget(daily)
-        if not view.open_selected_stock():
-            self.statusBar().showMessage("已還原原價格研究；請選取原股票再開同源個股，未改讀一般價庫。")
+
+        from ui_qt.main_window_bookmarks_timeline import open_price_bookmark_state
+
+        open_price_bookmark_state(self, value)
 
     def _open_technical_official_bookmark(self, value: object) -> None:
         """原query fresh重開，不轉成一般報告或最新來源。"""
-        from app_module.daily_market_technical_official_disposition_bookmark_v1 import (
-            DailyMarketTechnicalOfficialDispositionBookmarkV1,
-        )
-        if type(value) is not DailyMarketTechnicalOfficialDispositionBookmarkV1:
-            return
-        if getattr(self, "_shutdown_close_requested", False):
-            return
-        view = getattr(self, "technical_official_research_view", None)
-        if view is None:
-            return
-        view.restore_bookmark(value)
-        self._select_main_workspace("recommendation")
-        self.recommendation_view.result_source_tabs.setCurrentWidget(view)
+
+        from ui_qt.main_window_bookmarks_timeline import open_technical_official_bookmark
+
+        open_technical_official_bookmark(self, value)
 
     def _open_technical_bookmark_state(self, value: object) -> None:
         """還原觀察清單嚴格讀回的原技術研究收藏。"""
-        from app_module.daily_market_technical_universe_v4_bookmark import (
-            DailyMarketTechnicalUniverseV4BookmarkState,
-        )
-        if not isinstance(value, DailyMarketTechnicalUniverseV4BookmarkState):
-            return
-        recommendation = getattr(self, "recommendation_view", None)
-        daily = getattr(recommendation, "daily_market_research_view", None)
-        view = getattr(daily, "technical_universe_view", None)
-        if view is None or getattr(daily, "_shutting_down", True):
-            return
-        view.restore_bookmark_state(value)
-        self._select_main_workspace("recommendation")
-        recommendation.result_source_tabs.setCurrentWidget(daily)
+
+        from ui_qt.main_window_bookmarks_timeline import open_technical_bookmark_state
+
+        open_technical_bookmark_state(self, value)
 
     def _save_original_ranking_bookmark(self, value: object) -> None:
         """經使用者確認後，收藏報告目前 context 指向的原排名版本。"""
 
-        context = self._coerce_stock_research_context(value)
-        if context is None or context.rank_context is None:
-            self.statusBar().showMessage("原排名收藏 context 不完整；未保存。")
-            return
-        rank = context.rank_context
-        if rank.selected_stock_code != context.stock_code:
-            self.statusBar().showMessage("原排名收藏股票身份不一致；已拒絕保存。")
-            return
-        service = getattr(self, "watchlist_service", None)
-        add_bookmark = getattr(service, "add_rank_research_bookmark", None)
-        if not callable(add_bookmark):
-            self.statusBar().showMessage("觀察清單服務不支援版本化原排名收藏；未保存。")
-            return
-        config = getattr(self, "config", None)
-        db_path = getattr(config, "db_file", None) or getattr(
-            config, "sqlite_db_file", None
-        )
-        if not db_path:
-            self.statusBar().showMessage("未配置原排名核驗資料庫；未保存。")
-            return
-        try:
-            from app_module.daily_market_research_bookmark import (
-                create_original_stock_ranking_bookmark_from_context,
-            )
+        from ui_qt.main_window_bookmarks_timeline import save_original_ranking_bookmark
 
-            bookmark = create_original_stock_ranking_bookmark_from_context(
-                context,
-                db_path=db_path,
-                sort_key=rank.sort_key,
-                descending=rank.descending,
-                filter_state=rank.filter_state,
-            )
-        except Exception as exc:
-            code = str(getattr(exc, "code", "") or "").strip()
-            reason = f"{code}: {exc}" if code else f"{type(exc).__name__}: {exc}"
-            self.statusBar().showMessage(
-                f"原排名來源已拒絕或版本不符；未收藏。原因：{reason}"
-            )
-            return
-        detail = self._original_ranking_bookmark_confirmation_text(context)
-        if (
-            QMessageBox.question(
-                self,
-                "確認收藏此原排名研究",
-                f"將目前報告所指向的原始排名版本加入觀察清單？\n\n{detail}",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            != QMessageBox.StandardButton.Yes
-        ):
-            self.statusBar().showMessage("已取消原排名收藏；觀察清單未變更。")
-            return
-        try:
-            result = add_bookmark(bookmark)
-        except Exception as exc:
-            self.statusBar().showMessage(
-                f"原排名收藏保存失敗：{type(exc).__name__}: {exc}。"
-            )
-            return
-        status = str(getattr(result, "status", "") or "")
-        if status == "conflict":
-            message = str(getattr(result, "message", "") or "收藏身份衝突")
-            self.statusBar().showMessage(f"{message}；未覆寫既有收藏。")
-            return
-        if status not in {"added", "already_present"}:
-            self.statusBar().showMessage(
-                str(getattr(result, "message", "原排名收藏未能保存。"))
-            )
-            return
-        watchlist_view = getattr(self, "watchlist_view", None)
-        refresh = getattr(watchlist_view, "_load_watchlist", None)
-        if callable(refresh):
-            refresh()
-        bookmark_id = str(
-            getattr(result, "source_id", "")
-            or getattr(result, "bookmark_id", "")
-            or getattr(bookmark, "bookmark_id", "")
-        )
-        self.statusBar().showMessage(
-            f"{'已收藏' if status == 'added' else '此原排名已收藏'} {context.stock_code}；"
-            f"來源 ID：{bookmark_id or '已核驗'}。"
-        )
+        save_original_ranking_bookmark(self, value)
 
     def _original_ranking_bookmark_confirmation_text(
         self, context: ResearchStockContextDTO
     ) -> str:
-        rank = context.rank_context
-        report_view = getattr(
-            getattr(self, "stock_research_workspace", None), "report_view", None
+        from ui_qt.main_window_bookmarks_timeline import (
+            original_ranking_bookmark_confirmation_text,
         )
-        report = getattr(report_view, "_loaded_report", None)
-        ranking = getattr(report, "original_ranking", None)
-        label = str(getattr(ranking, "native_score_label", "") or "")
-        rank_number = getattr(ranking, "rank", None)
-        window = "、".join(rank.comparison_window_dates)
-        return (
-            f"股票：{context.stock_code}｜模式：{'週' if rank.period == 'week' else '日'}／"
-            f"{'強勢 Top' if rank.direction == 'strong' else '弱勢 Bottom'}｜"
-            f"原名次：{rank_number if rank_number is not None else rank.selected_rank}｜"
-            f"publisher 標籤：{label or '原標籤待報告核對'}\n"
-            f"決策日：{rank.decision_date}｜實際比較日：{rank.comparison_date} → {rank.latest_date}\n"
-            f"比較窗口：{window}｜規則：{rank.comparison_window_rule}\n"
-            f"研究母體 SHA-256：{rank.research_universe_sha256}\n"
-            f"方法／版本：{rank.method_name} {rank.method_version}｜"
-            f"契約 SHA-256：{rank.method_contract_sha256}\n"
-            f"排名 manifest identity／SHA-256：{rank.rank_snapshot_id}／{rank.source_hash}\n"
-            f"父快照 identity／SHA-256：{rank.parent_snapshot_id}／{rank.parent_snapshot_hash}"
-        )
+
+        return original_ranking_bookmark_confirmation_text(self, context)
 
     def _open_current_stock_quote(self, value: object) -> None:
-        context = self._coerce_stock_research_context(value)
-        if context is not None:
-            self._open_latest_bookmark_research(dataclass_replace(
-                context, source_kind="explicit_latest_stock_research",
-            ))
+        from ui_qt.main_window_bookmarks_timeline import open_current_stock_quote
+
+        open_current_stock_quote(self, value)
 
     def _open_latest_bookmark_research(self, value: object) -> None:
-        context = self._coerce_stock_research_context(value)
-        if context is not None and context.source_kind in {
-            "personal_h20_saved_cohort", "personal_h20_research_bookmark",
-        }:
-            self._open_personal_h20_current_research(context)
-            return
-        workspace = getattr(self, "stock_research_workspace", None)
-        capture = getattr(workspace, "capture_historical_view", None)
-        token = capture() if callable(capture) else None
-        if context is not None and token is not None:
-            original = token.saved_snapshot or token.price_selection
-            if (original is None or original.stock_code != context.stock_code
-                    or self.workspace_stack.currentWidget() is not self.workspace_widgets["stock_research"]):
-                return
-            shell = self.product_shell
-            origin = shell._detail_origin or shell.route_id
-            entry = getattr(self, "_timeline_detail_entry", None)
-            latest = ResearchStockContextDTO(
-                stock_code=context.stock_code, stock_name=context.stock_name,
-                source_kind="explicit_latest_stock_research",
-                source_label="使用者明確要求另開最新可用資料；可返回歷史原件",
-                source_workspace="stock_research",
-            )
-            self._open_stock_research_context(latest)
-            self._historical_research_return = _HistoricalResearchReturn(token, origin, entry, latest)
-            shell.set_detail_origin(origin)
-            shell.return_button.setText("← 返回歷史原件")
-            return
-        if context is not None and (
-            context.rank_context is not None
-            or context.source_kind == "explicit_latest_stock_research"
-        ):
-            latest_context = ResearchStockContextDTO(
-                stock_code=context.stock_code,
-                stock_name=context.stock_name,
-                source_kind="explicit_latest_stock_research",
-                source_label="使用者明確要求另開最新個股研究",
-                source_workspace="stock_research",
-            )
-            self._open_stock_research_context(latest_context)
-            self._select_main_workspace("stock_research")
-            return
-        recommendation = getattr(self, "recommendation_view", None)
-        daily = getattr(recommendation, "daily_market_research_view", None)
-        opener = getattr(daily, "open_latest_research", None)
-        if context is None or not callable(opener):
-            return
-        opener(context)
-        self._select_main_workspace("recommendation")
-        recommendation.result_source_tabs.setCurrentWidget(daily)
+        from ui_qt.main_window_bookmarks_timeline import open_latest_bookmark_research
+
+        open_latest_bookmark_research(self, value)
 
     def _return_from_latest_historical_research(self) -> bool:
         """返回明確保存的歷史頁，重核原來源；晚到回傳不得覆蓋新查詢。"""

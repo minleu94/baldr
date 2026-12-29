@@ -237,7 +237,11 @@ def test_industry_theme_option1_kpi_heatmap_and_right_inspector_drawer() -> None
         app.processEvents()
         assert "題材G" in view.context_guide_title.text()
         buttons = tuple(view._visual_heatmap_buttons)
-        buttons[1].click()
+        tile_a = next(
+            btn for btn in buttons
+            if btn.property("themeChainName") == "鏈A" and btn.property("themeName") == "題材A"
+        )
+        tile_a.click()
         assert "題材A" in view.context_guide_title.text()
         assert view.chain_filter.currentData() is None
         assert tuple(view._visual_heatmap_buttons) == buttons

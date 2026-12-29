@@ -237,6 +237,10 @@ def _refresh_pit_denominator(
             "reason": f"pit_denominator_refresh_failed:{type(error).__name__}:{str(error).splitlines()[0][:220]}",
             "existing_lookup": existing_reason,
             "network_attempted": True,
+            "rejected_license_diagnostic_path": (
+                str(output_dir / "rejected-license.json")
+                if (output_dir / "rejected-license.json").is_file() else None
+            ),
         }
     license_scope = validated.get("license_scope")
     license_status = (

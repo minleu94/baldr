@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 from datetime import date, datetime, timezone
 import errno
+import hashlib
 import json
 from pathlib import Path
 import socket
@@ -30,6 +31,7 @@ from data_module.pit_prospective_denominator import (  # noqa: E402
     DATA_GOV_LICENSE_URL,
     PIT_PROSPECTIVE_DENOMINATOR_SCHEMA_VERSION,
     _SOURCE_CONTRACTS,
+    _validate_license_document,
     build_prospective_pit_denominator,
 )
 
@@ -105,6 +107,22 @@ def capture_live_denominator(
         opener=selected_opener,
         kind="data.gov license",
     )
+    try:
+        _validate_license_document(license_payload)
+    except ValueError as error:
+        # 拒絕未知授權指紋時保留實際原件，供逐字複核；不可發布 denominator。
+        output.mkdir(parents=True, exist_ok=True)
+        with (output / "rejected-license.raw.html").open("xb") as stream:
+            stream.write(license_payload)
+        diagnostic = {
+            "status": "blocked",
+            "reason": str(error),
+            "raw_sha256": "sha256:" + hashlib.sha256(license_payload).hexdigest(),
+            "http": license_http,
+        }
+        with (output / "rejected-license.json").open("x", encoding="utf-8") as stream:
+            json.dump(diagnostic, stream, ensure_ascii=False, indent=2)
+        raise
     observed_now = now if now is not None else datetime.now(timezone.utc)
     if deadline is not None and datetime.now(timezone.utc) >= deadline:
         raise RuntimeError("pit_denominator_capture_deadline_elapsed")
@@ -128,17 +146,21 @@ def capture_live_denominator(
 def _fetch_one(
     url: str, *, timeout_seconds: float, opener: Any, kind: str,
 ) -> tuple[bytes, dict[str, object]]:
-    retry_delays = (2, 5, 10) if kind == "tpex official JSON" else (2,) if kind == "tpex official Swagger" else ()
+    official_source = kind.startswith(("twse ", "tpex ")) or kind == "data.gov license"
+    retry_delays = (2, 5, 10) if kind.endswith("official JSON") else (2, 5) if official_source else ()
     errors: list[str] = []
+    dns_retries = 0
     for attempt in range(len(retry_delays) + 1):
         try:
             body, metadata = _fetch_source(
-                url, timeout_seconds=timeout_seconds, opener=opener, kind=kind
+                url, timeout_seconds=timeout_seconds, opener=opener, kind=kind,
+                retry_dns_internally=not official_source,
             )
             if errors:
                 metadata["transport_retry_error"] = errors[-1]
                 metadata["transport_retry_errors"] = errors
                 metadata["transport_retry_count"] = len(errors)
+                metadata["dns_retry_count"] = dns_retries
             return body, metadata
         except RuntimeError as error:
             cause = error.__cause__
@@ -148,8 +170,8 @@ def _fetch_one(
                 isinstance(cause, HTTPError) and cause.code in {429, 500, 502, 503, 504, 520, 522, 525}
             ) or (
                 not isinstance(cause, HTTPError)
-                and (isinstance(reason, TimeoutError) or
-                     (kind == "tpex official JSON" and isinstance(reason, ConnectionResetError)))
+                and (isinstance(reason, (TimeoutError, socket.gaierror)) or
+                     (kind.endswith("official JSON") and isinstance(reason, ConnectionResetError)))
             )
             errors.append(str(error))
             if attempt >= len(retry_delays) or not transient:
@@ -158,6 +180,8 @@ def _fetch_one(
                 raise RuntimeError(
                     f"{kind} transport retries exhausted; attempts={attempt + 1}; {error}"
                 ) from error
+            if isinstance(reason, socket.gaierror):
+                dns_retries += 1
             time.sleep(retry_delays[attempt])
     raise AssertionError("unreachable")
 
@@ -168,6 +192,7 @@ def _fetch_source(
     timeout_seconds: float,
     opener: Any,
     kind: str,
+    retry_dns_internally: bool = True,
 ) -> tuple[bytes, dict[str, object]]:
     request = Request(
         url,
@@ -184,12 +209,12 @@ def _fetch_source(
         try:
             response_context = opener(request, timeout=timeout_seconds)
         except URLError as error:
-            # 只針對 DNS 與 TPEx Swagger 的連線重設各允許一次替代嘗試；
-            # HTTP、其他網路錯誤與內容驗證錯誤維持阻擋，不沿用失敗回應。
+            # 正式來源 DNS 由外層統一計次，避免疊加兩層重試。
+            # TPEx Swagger 的 reset 保留既有一次替代嘗試。
             if isinstance(error, HTTPError):
                 raise
             reason = error.reason
-            if isinstance(reason, socket.gaierror):
+            if isinstance(reason, socket.gaierror) and retry_dns_internally:
                 dns_retry_count = 1
             elif (
                 kind == "tpex official Swagger"

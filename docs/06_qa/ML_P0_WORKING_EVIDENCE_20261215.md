@@ -2,6 +2,11 @@
 
 此頁記錄進行中的研究工程，不代表 P0 或產品 Gate 完成。
 
+- **2026-12-29 本機純記憶體短線 H20 探索外折與多持有期去零填充重算（0 CU、零上傳）**：
+  - 即時查詢 WSL `colab usage` 顯示餘額 `200.00 CU`、`0.00/hr`、`Active assignments: 0`；未上傳任何未授權新候選包。
+  - **短線 H20 探索外折（2022）**：直接於本機 RAM 讀取既有 `output/tasks/p0-ml-research-20261215/h20_flow_fold_input_2018_2022_v2.json.gz`（45,544,847 bytes，`cloud_upload_authorized=false`），以 `ml_module.research_exploratory_cv.prepare_fold`（20 交易日 purge）比較固定規則 `rule_low_range_20`、`hgb_price_only` 與 `hgb_price_plus_flow`（共 24.51 秒、SSD 幾乎零寫入）。結果：T-1（訓練 252,182／預測 70,523，共同完整日 85/246）Mean Rank IC 為 `+0.11088`／`-0.09401`／`-0.03708`，共同日 Top-10 平均為 `+0.17%`／`-1.91%`／`+0.88%`（同池等權 `-0.37%`）；T-2（訓練 251,802／預測 70,337，共同完整日 80/246）Mean Rank IC 為 `+0.11098`／`-0.09621`／`-0.03948`，共同日 Top-10 平均為 `+0.37%`／`-2.21%`／`+1.09%`（同池等權 `-0.09%`）。加入法人特徵在兩組延遲皆顯著改善 HGB，但純低振幅規則的全池排序仍遠勝兩組 HGB；本輪嚴格標示 `formal_pit=false`、`promotion_eligible=false`，且不與中長線混淆。
+  - **多持有期去零填充重算（H20／H60／H120／H180）**：唯讀核對既有 `colab-horizons-20261214/evidence/result1/report.json.gz` 雜湊後剔除所有 `missing_slots > 0` 日期重算，確認零填充修正未翻轉任何正負結論，並記錄於 [COLAB_HORIZONS_20261214.md](COLAB_HORIZONS_20261214.md#2026-12-29-去零填充唯讀重算對照不改原報告)。
+
 - V27 樹模型及多天期 worker 新增擬合前計畫防呆：外層先把 40／112 個理論組合登錄並重讀帳本，再交付包含 session、worker／guard 雜湊、計畫雜湊與擬合鍵的封套；worker 啟動與每次 fit 檢查對應鍵。直接啟動但未提供封套、缺鍵、內容或程式雜湊不符會拒絕。這是可信執行流程的防呆，不是獨立、防偽的跨系統帳本認證；蓄意偽造封套或自行修改程式仍可繞過，執行中斷後未回收的 planned 須維持未知。歷史 worker 指紋仍供讀回舊報告，148 筆既有紀錄核對不變。初版回歸因歷史驗證器綁定現行 worker 而失敗，保留 `evidence/v27-worker-fit-gate-v1/summary.json`；調整歷史／新版固定指紋後，20 項測試、148 筆歷史帳本核對與量化防護通過，見 `evidence/v27-worker-fit-gate-v5/summary.json`。
 - 私人 Colab `baldr-v27-2e30d24ddb` 上傳三份程式、不傳市場資料，以合成計畫核對兩種 worker 的無計畫拒絕、40／112 組計畫鍵與未登錄鍵拒絕，實際 fit 0 次。各程式遠端雜湊與本機一致，完成後 active 0、餘額顯示 586.59 → 586.59 CU，計費顯示有精度及延遲限制。收據 `evidence/v27-fit-gate-colab-v1/summary.json` 與 `colab.log`。此測試不證明真實訓練端到端或外部帳本不可偽造；其他舊競技場入口尚未設防，Task 01 與 P0 仍未完成。
 

@@ -1,10 +1,11 @@
 """受控取得兩市場MOPS現況財報，保存原件後正規化並追加非PIT觀測。"""
 from __future__ import annotations
 import argparse
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime,timezone
-import hashlib,json,sqlite3,sys,os,time
+import hashlib,json,os,sqlite3,stat,sys,time
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 import requests
 
@@ -13,6 +14,87 @@ from data_module.mops_current_statement_html import STATEMENTS,parse_current_sta
 from data_module.current_fundamental_snapshots import insert_observations
 from data_module.scheduled_research_acquisition_binding import read_bound_json, _read_stable_bytes
 from data_module.scheduled_research_acquisition_binding import verify_weekly_acquisition
+
+DEFAULT_RETAIN_MOPS_BACKUPS = 2
+_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+
+def _prune_old_mops_statement_backups(
+    output_root: Path,
+    *,
+    retain_latest: int = DEFAULT_RETAIN_MOPS_BACKUPS,
+    protected_dirs: Iterable[Path] = (),
+) -> dict[str, Any]:
+    """寫入並讀回驗證成功後，滾動保留最近 N 份 before.sqlite，保留所有收據與正規化 JSON。"""
+    if isinstance(retain_latest, bool) or not isinstance(retain_latest, int) or retain_latest < 1:
+        raise ValueError("retain_latest 必須是正整數")
+    protected = {Path(p).resolve() for p in protected_dirs}
+    candidates: list[tuple[float, str, Path]] = []
+    errors: list[str] = []
+    if output_root.is_dir():
+        for entry in os.scandir(output_root):
+            if not entry.name.startswith("current-mops-statements-"):
+                continue
+            try:
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & _REPARSE_POINT:
+                continue
+            if not stat.S_ISDIR(st.st_mode):
+                continue
+            run_dir = Path(entry.path)
+            backup = run_dir / "before.sqlite"
+            if not backup.is_file():
+                continue
+            if run_dir.resolve() not in protected:
+                receipt_path = run_dir / "receipt.json"
+                if not receipt_path.is_file():
+                    continue
+                try:
+                    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError, json.JSONDecodeError):
+                    continue
+                if (
+                    not isinstance(receipt, dict)
+                    or receipt.get("status") != "applied"
+                    or receipt.get("readback_verified") is not True
+                ):
+                    continue
+            try:
+                bst = os.lstat(backup)
+                if stat.S_ISLNK(bst.st_mode) or getattr(bst, "st_file_attributes", 0) & _REPARSE_POINT:
+                    continue
+                candidates.append((bst.st_mtime, run_dir.name, run_dir))
+            except OSError as exc:
+                errors.append(f"{backup}:{type(exc).__name__}")
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    pruned_backups: list[str] = []
+    reclaimed_bytes = 0
+    for _mtime, _name, run_dir in candidates[retain_latest:]:
+        if run_dir.resolve() in protected:
+            continue
+        backup = run_dir / "before.sqlite"
+        try:
+            sz = backup.stat().st_size
+            backup.unlink()
+            reclaimed_bytes += sz
+            pruned_backups.append(str(backup))
+            for sidecar_suffix in ("-wal", "-shm"):
+                sidecar = run_dir / f"before.sqlite{sidecar_suffix}"
+                if sidecar.is_file():
+                    reclaimed_bytes += sidecar.stat().st_size
+                    sidecar.unlink()
+        except OSError as exc:
+            errors.append(f"{backup}:{type(exc).__name__}")
+    return {
+        "retain_latest": retain_latest,
+        "retained_count": min(len(candidates), retain_latest),
+        "pruned_count": len(pruned_backups),
+        "reclaimed_bytes": reclaimed_bytes,
+        "pruned_backups": pruned_backups,
+        "errors": errors,
+    }
 
 
 def _fetch_statement_body(url: str, params: dict[str, str], root: Path, name: str, receipt: dict[str, object]) -> tuple[bytes, datetime]:
@@ -176,6 +258,10 @@ def main(argv:list[str]|None=None)->int:
                     if actual is None or tuple(actual)!=expected:
                         raise ValueError(f"現況資料讀回不符：{row['stock_code']}/{row['item_code']}")
             result.update(status='applied',inserted_count=inserted,backup_file=str(backup),database=str(db),readback_verified=True)
+            try:
+                result['backup_retention']=_prune_old_mops_statement_backups(args.output_root,retain_latest=DEFAULT_RETAIN_MOPS_BACKUPS,protected_dirs=(root,))
+            except Exception as exc:
+                result['backup_retention']={'pruned_count':0,'error_type':type(exc).__name__,'error':str(exc)}
         except Exception as exc:
             failed=True
             result.update(status='apply_failed',error_type=type(exc).__name__,reason=str(exc),backup_file=str(backup))

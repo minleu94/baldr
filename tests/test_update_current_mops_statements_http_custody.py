@@ -176,3 +176,42 @@ def test_retry_transient_statement_gateway_preserves_each_raw_and_final_clock(tm
     assert (tmp_path/'twse_income.attempt-1.html').read_bytes()==b'522'
     assert (tmp_path/'twse_income.html').read_bytes()==b'200'
     assert receipt['response_body_completed_at']==completed.isoformat()
+
+
+def test_prune_old_mops_statement_backups_keeps_latest_and_failed_and_receipts(tmp_path: Path) -> None:
+    import os
+
+    def _make_run(suffix: str, mtime: float, *, status: str = "applied", verified: bool = True) -> Path:
+        run_dir = tmp_path / f"current-mops-statements-{suffix}"
+        run_dir.mkdir(parents=True)
+        backup = run_dir / "before.sqlite"
+        backup.write_bytes(b"sqlite-backup-" + suffix.encode())
+        os.utime(backup, (mtime, mtime))
+        (run_dir / "normalized_rows.json").write_text("[]", encoding="utf-8")
+        (run_dir / "receipt.json").write_text(
+            json.dumps({"status": status, "readback_verified": verified}),
+            encoding="utf-8",
+        )
+        return run_dir
+
+    r1 = _make_run("oldest", 1000.0)
+    r2 = _make_run("middle", 2000.0)
+    r3 = _make_run("newest", 3000.0)
+    r_fail = _make_run("failed", 500.0, status="apply_failed", verified=False)
+
+    summary = updater._prune_old_mops_statement_backups(
+        tmp_path, retain_latest=2, protected_dirs=(r3,)
+    )
+
+    assert summary["pruned_count"] == 1
+    assert summary["retained_count"] == 2
+    assert summary["errors"] == []
+    # 最舊的已驗證備份被清掉，但收據與 normalized_rows.json 完整保留
+    assert not (r1 / "before.sqlite").exists()
+    assert (r1 / "receipt.json").is_file()
+    assert (r1 / "normalized_rows.json").is_file()
+    # 最新兩份已驗證備份保留
+    assert (r2 / "before.sqlite").is_file()
+    assert (r3 / "before.sqlite").is_file()
+    # 寫入失敗的舊備份絕不刪除
+    assert (r_fail / "before.sqlite").is_file()

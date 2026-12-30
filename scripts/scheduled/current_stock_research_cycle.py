@@ -58,7 +58,11 @@ from data_module.ml_storage_capacity import (
     preflight_capacity,
     release_heavy_chain_reservation,
 )
-from scripts.scheduled.current_stock_snapshot_budget import snapshot_budget
+from scripts.scheduled.current_stock_snapshot_budget import (
+    DEFAULT_RETAIN_COMPLETED_SNAPSHOTS,
+    prune_completed_cycle_intermediates,
+    snapshot_budget,
+)
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -1693,7 +1697,7 @@ def _verify_cycle_reuse_target(
     entry: Mapping[str, Any],
     *,
     cycles_root: Path,
-    expected_reuse_key_sha256: str,
+    expected_reuse_key_sha256: str | None,
     source_date: str,
     symbols: Sequence[str],
     price_fingerprints: Mapping[str, str],
@@ -1717,7 +1721,10 @@ def _verify_cycle_reuse_target(
         or terminal.get("status") != "completed"
         or terminal.get("source_date") != source_date
         or terminal.get("current_symbols") != list(symbols)
-        or terminal.get("same_run_pins", {}).get("reuse_key_sha256") != expected_reuse_key_sha256
+        or (
+            expected_reuse_key_sha256 is not None
+            and terminal.get("same_run_pins", {}).get("reuse_key_sha256") != expected_reuse_key_sha256
+        )
     ):
         raise _InvalidEvidence("indexed completed cycle does not match the current exact input identity")
     registry = terminal.get("registry")
@@ -2955,6 +2962,8 @@ def run_current_stock_research_cycle(
             if item.get("reuse_key_sha256") == reuse_key_sha256
             and item.get("source_date") == normalized_date
         ]
+        reusable: dict[str, Any] | None = None
+        reuse_reason = "exact_source_scope_and_current_price_inputs_match_a_verified_completed_cycle"
         if matching_entries:
             reusable = _verify_cycle_reuse_target(
                 matching_entries[-1],
@@ -2967,6 +2976,30 @@ def run_current_stock_research_cycle(
                 current_b_semantic_identity=current_b_semantic_identity,
                 repository_root=repo,
             )
+        else:
+            # 無新交易日時（例如週末／休市日其他排程更新了無關資料表導致 DB mtime/WAL 變動），
+            # 若同交易日的標的範圍、價格指紋、官方原件與 B 語意特徵均與既有已完成週期一致，直接略過避免重複複製整庫快照。
+            same_date_entries = [
+                item for item in cycle_index_entries
+                if item.get("source_date") == normalized_date
+            ]
+            if same_date_entries:
+                try:
+                    reusable = _verify_cycle_reuse_target(
+                        same_date_entries[-1],
+                        cycles_root=cycle_index_path.parent,
+                        expected_reuse_key_sha256=None,
+                        source_date=normalized_date,
+                        symbols=symbols,
+                        price_fingerprints=current_price_fingerprints,
+                        official_raw_input_identity=official_raw_input_identity,
+                        current_b_semantic_identity=current_b_semantic_identity,
+                        repository_root=repo,
+                    )
+                    reuse_reason = "same_trading_day_price_scope_and_b_inputs_match_a_verified_completed_cycle"
+                except _InvalidEvidence:
+                    reusable = None
+        if reusable is not None:
             _verify_scope_input_pins(scope)
             source_observation_after = _source_observation_pins(source_database)
             if _stable_source_dependency_identity(source_observation_after) != _stable_source_dependency_identity(source_observation):
@@ -2995,7 +3028,7 @@ def run_current_stock_research_cycle(
                 cycle_root=cycle_root,
                 state=state,
                 status="skipped_same_inputs",
-                reason="exact_source_scope_and_current_price_inputs_match_a_verified_completed_cycle",
+                reason=reuse_reason,
                 error_type=None,
                 next_action=next_action,
                 last_success_at=reusable.get("last_success_at"),
@@ -3679,6 +3712,19 @@ def run_current_stock_research_cycle(
                     "indexed": False,
                     "error_type": type(index_exc).__name__,
                     "error": str(index_exc),
+                }
+            # 僅於週期完整成功並寫入終態收據後，滾動瘦身較舊已完成週期的中間快照（保留最新 N 次與全部模型／收據）。
+            try:
+                terminal["snapshot_retention_prune"] = prune_completed_cycle_intermediates(
+                    cycle_index_path.parent,
+                    retain_latest=DEFAULT_RETAIN_COMPLETED_SNAPSHOTS,
+                    exclude_cycle_roots=(cycle_root,),
+                )
+            except Exception as prune_exc:  # noqa: BLE001 - do not invalidate completed pinned evidence
+                terminal["snapshot_retention_prune"] = {
+                    "pruned_cycle_count": 0,
+                    "error_type": type(prune_exc).__name__,
+                    "error": str(prune_exc),
                 }
         if status_callback is not None:
             status_callback(terminal)

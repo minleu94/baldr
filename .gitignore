@@ -57,6 +57,7 @@ docs/agents/shared_state/handoff_log.md
 /.codex_task/
 
 # 虛擬環境
+.venv/
 .venv-scrapling/
 venv/
 env/

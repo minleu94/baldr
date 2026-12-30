@@ -58,6 +58,7 @@ from data_module.ml_storage_capacity import (
     preflight_capacity,
     release_heavy_chain_reservation,
 )
+from scripts.scheduled.current_stock_snapshot_budget import snapshot_budget
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -2998,6 +2999,26 @@ def run_current_stock_research_cycle(
                 error_type=None,
                 next_action=next_action,
                 last_success_at=reusable.get("last_success_at"),
+                now_provider=now_provider,
+            )
+            if status_callback is not None:
+                status_callback(terminal)
+            return terminal
+
+        retained_snapshots = snapshot_budget(
+            cycle_index_path.parent, incoming_bytes=snapshot_upper_bound_bytes
+        )
+        state["retained_snapshot_budget"] = retained_snapshots
+        if retained_snapshots["within_budget"] is not True:
+            next_action = "review_retained_snapshots_and_reclaim_only_verified_safe_artifacts"
+            event("capacity", "blocked_capacity", next_action, {"retained_snapshot_budget": retained_snapshots})
+            terminal = _cycle_terminal(
+                cycle_root=cycle_root,
+                state=state,
+                status="blocked_capacity",
+                reason="retained_snapshot_budget_exceeded",
+                error_type="SnapshotRetentionBudgetExceeded",
+                next_action=next_action,
                 now_provider=now_provider,
             )
             if status_callback is not None:

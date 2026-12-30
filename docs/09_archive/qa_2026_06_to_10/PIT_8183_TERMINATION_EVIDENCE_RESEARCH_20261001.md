@@ -24,7 +24,7 @@ HTTP `Content-Type` 沒有 charset 參數；保存的 HTML `<meta http-equiv="Co
 
 ## 實作與驗證
 
-獨立解析器與型別位於 [pit_inactive_security_termination_evidence.py](../../data_module/pit_inactive_security_termination_evidence.py)，focused tests 位於 [test_pit_inactive_security_termination_evidence.py](../../tests/test_pit_inactive_security_termination_evidence.py)。公開 API 為 `parse_official_termination_notice(raw_html, response_metadata, spec, actual_capture_at, real_cutoff)`；`validate_official_termination_proof_readback(...)` 會用同一份 raw bytes 重算並拒絕欄位被改動的序列化 proof。
+獨立解析器與型別位於 [pit_inactive_security_termination_evidence.py](../../../data_module/pit_inactive_security_termination_evidence.py)，focused tests 位於 [test_pit_inactive_security_termination_evidence.py](../../../tests/test_pit_inactive_security_termination_evidence.py)。公開 API 為 `parse_official_termination_notice(raw_html, response_metadata, spec, actual_capture_at, real_cutoff)`；`validate_official_termination_proof_readback(...)` 會用同一份 raw bytes 重算並拒絕欄位被改動的序列化 proof。
 
 解析器只接受精確 HTTPS TPEx host 與 `/storage/eb_data/<ROC年月>/<notice-id>.html` 路徑、無 redirect 的 HTTP 200、與 raw body 相符的 bytes/hash、已宣告且無衝突的 charset、capture 時間不晚於 cutoff、公告日期不晚於實際擷取日，並驗證 issuer、symbol、market、三個日期及普通股轉換字樣。普通股轉換必須由標題中的「issuer + symbol + 以下簡稱 alias」先建立目標 issuer alias，再由同一對價句確認該 alias 每一股普通股換發普通股；其他公司即使同份公告也提到普通股轉換，不得替目標 issuer 補型態。Proof schema 明列 `isin_code=null`、`cfi_code=null`、`active_security_record=false`、`eligible=false`、`formal_credit=false`、`historical_pit=false`。
 

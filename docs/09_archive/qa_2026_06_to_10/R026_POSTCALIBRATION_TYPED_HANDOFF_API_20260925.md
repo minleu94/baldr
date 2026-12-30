@@ -39,4 +39,4 @@
 
 ## 後續 supported handoff 狀態（2026-10-10）
 
-本文件 `POSTCALIBRATION_HANDOFF_ACCEPTED_FOR_NOMODEL_NP1` 記錄本 consumer/producer integration slice 的接受；當時 NoModel／NP1 的後續狀態不是目前整體 handoff 狀態。依 [R026 implementation report](../01_architecture/target_architecture_2026_09_22/REFACTOR_REPORTS/R026_IMPLEMENTATION_REPORT.md) 與 [R031 final closeout](R031_FINAL_REFACTOR_CLOSEOUT_20260925.md)，正常 `RecommendationService` 的 NP1／NP2 supported caller/profile typed handoff 遷移條件後續已 `CLOSED`。此結論不代表所有 runtime profiles、R026 source-evidence slices、C1 或 Wave6 全體通過。
+本文件 `POSTCALIBRATION_HANDOFF_ACCEPTED_FOR_NOMODEL_NP1` 記錄本 consumer/producer integration slice 的接受；當時 NoModel／NP1 的後續狀態不是目前整體 handoff 狀態。依 [R026 implementation report](../../01_architecture/target_architecture_2026_09_22/REFACTOR_REPORTS/R026_IMPLEMENTATION_REPORT.md) 與 [R031 final closeout](../../06_qa/R031_FINAL_REFACTOR_CLOSEOUT_20260925.md)，正常 `RecommendationService` 的 NP1／NP2 supported caller/profile typed handoff 遷移條件後續已 `CLOSED`。此結論不代表所有 runtime profiles、R026 source-evidence slices、C1 或 Wave6 全體通過。

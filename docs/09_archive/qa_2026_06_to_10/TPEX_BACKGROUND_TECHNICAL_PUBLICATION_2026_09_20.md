@@ -15,7 +15,7 @@ tests/test_tpex_background_refresh_script.py
 tests/test_recommendation_calibration_source_contract.py
 ```
 
-原始結果見 [pytest_15pass.txt](../../output/qa/technical_source_contract_20260919/pytest_15pass.txt)，變更檔語法與型態結果見 [pycompile.txt](../../output/qa/technical_source_contract_20260919/pycompile.txt) 與 [mypy.txt](../../output/qa/technical_source_contract_20260919/mypy.txt)。`git diff --check` 見 [git_diff_check.txt](../../output/qa/technical_source_contract_20260919/git_diff_check.txt)。
+原始結果見 [pytest_15pass.txt](../../../output/qa/technical_source_contract_20260919/pytest_15pass.txt)，變更檔語法與型態結果見 [pycompile.txt](../../../output/qa/technical_source_contract_20260919/pycompile.txt) 與 [mypy.txt](../../../output/qa/technical_source_contract_20260919/mypy.txt)。`git diff --check` 見 [git_diff_check.txt](../../../output/qa/technical_source_contract_20260919/git_diff_check.txt)。
 
 ## 隔離真實鏈驗收
 
@@ -23,7 +23,7 @@ tests/test_recommendation_calibration_source_contract.py
 `a5c57014253738a826a155071a30667338c7a7807ae9a0785cf33f29b3e2a99f`、大小
 `3,598,340,096` bytes，再以 normal SQLite `integrity_check=ok` 讀取。這是 verified immutable backup file copy，不能解讀成 live WAL snapshot。官方 2026-09-18 TPEX raw 只在 QA copy 受控 apply，`868 inserted` 且 `readback_verified=true`；正式 DB 沒有寫入。
 
-在既有 QA snapshot 內只清除 `technical_indicators` 的 `1259`／`1569` 衍生列，再以 `force_all=False`、`ignore_existing_files=True` 分別執行實際 `UpdateService.calculate_technical_indicators`。兩檔都回報 success，完成後 QA technical table 為 `1259=2933`、`1569=3075` rows；publication receipt `d40d077390af636a` 的 `technical_computation_evidence_status=verified`、`covered_symbols=[1259,1569]`、`source_receipt_count=9`。完整 compact readback 見 [recalc_1259_1569_correct_shadow.json](../../output/qa/tp20_20260920T061923Z/recalc_1259_1569_correct_shadow.json)。
+在既有 QA snapshot 內只清除 `technical_indicators` 的 `1259`／`1569` 衍生列，再以 `force_all=False`、`ignore_existing_files=True` 分別執行實際 `UpdateService.calculate_technical_indicators`。兩檔都回報 success，完成後 QA technical table 為 `1259=2933`、`1569=3075` rows；publication receipt `d40d077390af636a` 的 `technical_computation_evidence_status=verified`、`covered_symbols=[1259,1569]`、`source_receipt_count=9`。完整 compact readback 見 [recalc_1259_1569_correct_shadow.json](../../../output/qa/tp20_20260920T061923Z/recalc_1259_1569_correct_shadow.json)。
 
 read-only source-contract 重查使用正確的 source artifact root
 `D:\Min\Python\Project\FA_Data_Shadow`，沒有寫入 Shadow。舊 cutoff `2026-09-18T12:50:05Z` 明確為 `technical_prospective_available=false`；實際 QA observation cutoff `2026-09-19T23:35:53-07:00`、Taipei decision date `2026-09-20` 時，`technical_prospective_available=true`，technical value／lineage／feature snapshot 均 verified，`price_up.prospective_status=ready` 且 prospective blockers 為空，corporate adjustment custody 的 prospective proof 為 true。formal lane 仍 blocked，因 `formal_technical_source_contract_unverified` 與 formal corporate contract 尚未通過；這不是 adoption 或 natural credit。

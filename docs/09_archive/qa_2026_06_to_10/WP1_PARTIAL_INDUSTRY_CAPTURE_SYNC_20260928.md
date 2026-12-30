@@ -36,7 +36,7 @@ Targeted 型別檢查：
 .\.venv\Scripts\python.exe -m mypy --explicit-package-bases scripts/scheduled/run_daily_data_update_quick.py tests/test_scheduled_data_update_runner.py
 ```
 
-結果 `Success: no issues found in 2 source files`。兩個 Python 檔 `py_compile` 與三個修改檔 `git diff --check` 均 exit 0。完整 pytest log 位於 [scheduled_and_capture_pytest.log](../../output/qa/personal_daily_product_20260928/wp1_partial_industry_sync_01/scheduled_and_capture_pytest.log)，SHA-256 `c9e0a7ee70e0f3ab4bd5bc0c0acfe681c910d828414497343af29dca4db4643b`；結構化收據見 [receipt.json](../../output/qa/personal_daily_product_20260928/wp1_partial_industry_sync_01/receipt.json)。QA 僅使用測試 tmp_path 下的資料根、輸出根與 SQLite；沒有連線或寫入正式行情庫，也沒有執行正式 updater／scheduler。
+結果 `Success: no issues found in 2 source files`。兩個 Python 檔 `py_compile` 與三個修改檔 `git diff --check` 均 exit 0。完整 pytest log 位於 [scheduled_and_capture_pytest.log](../../../output/qa/personal_daily_product_20260928/wp1_partial_industry_sync_01/scheduled_and_capture_pytest.log)，SHA-256 `c9e0a7ee70e0f3ab4bd5bc0c0acfe681c910d828414497343af29dca4db4643b`；結構化收據見 [receipt.json](../../../output/qa/personal_daily_product_20260928/wp1_partial_industry_sync_01/receipt.json)。QA 僅使用測試 tmp_path 下的資料根、輸出根與 SQLite；沒有連線或寫入正式行情庫，也沒有執行正式 updater／scheduler。
 
 ## 限制
 

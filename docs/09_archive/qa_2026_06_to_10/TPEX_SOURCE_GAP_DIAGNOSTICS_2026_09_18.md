@@ -6,14 +6,14 @@
 
 最高價值的可修資料流缺口是 TPEX 同日 raw 未落地：`data_update_quick/latest_status.json` 的 `update_tpex_daily_prices` 明確為 warning，`failed_dates=["20260918"]`、`updated_dates=[]`、`source_dates=[]`、`tpex_rows=0`、`diagnostic_count=0`、`source_custody=[]`；`daily_price_tpex/20260918.csv` 也不存在。TWSE 同日來源有 custody receipt 和 `1090` rows，故本輪有充分證據判定 TPEX 9/18 raw 缺件，但沒有足夠保存證據把早上排程的原因再分類為官方供應、HTTP/fetch、日期回應不符或 parser。
 
-13:00:25–13:00:27Z 的獨立、唯讀官方 probe 隨後各發一次 bounded GET：after-trading endpoint 回 HTTP `403`、Cloudflare HTML `5483` bytes（response hash `ff8945fa53509c53529f8e8d13f01f37dd3933b68fd73232696694a59d540578`），OpenAPI endpoint 也回 HTTP `403`、`5483` bytes（response hash `1d4280595abc0c9a4e6380cbd3d362e38286d526c6643705ddf44832ac0b0271`）；兩次都標示 `parse_result.status=not_attempted_http_status`，沒有進入 production parser。這直接證明 probe 時點的官方端點被 HTTP 層阻擋，但不能回溯認定早上排程就是同一原因；早上 run 的根因仍為 unknown。原始 probe 報告見 [TPEX source probe raw report](../../output/qa/tpex_source_probe_20260918/probe_report.json)。
+13:00:25–13:00:27Z 的獨立、唯讀官方 probe 隨後各發一次 bounded GET：after-trading endpoint 回 HTTP `403`、Cloudflare HTML `5483` bytes（response hash `ff8945fa53509c53529f8e8d13f01f37dd3933b68fd73232696694a59d540578`），OpenAPI endpoint 也回 HTTP `403`、`5483` bytes（response hash `1d4280595abc0c9a4e6380cbd3d362e38286d526c6643705ddf44832ac0b0271`）；兩次都標示 `parse_result.status=not_attempted_http_status`，沒有進入 production parser。這直接證明 probe 時點的官方端點被 HTTP 層阻擋，但不能回溯認定早上排程就是同一原因；早上 run 的根因仍為 unknown。原始 probe 報告見 [TPEX source probe raw report](../../../output/qa/tpex_source_probe_20260918/probe_report.json)。
 
 同日 BankTaiwan learning 也已實際執行，並非尚未啟動：wrapper run
 `2026-09-18-attempt-001-91feea81e0f4` 以 `failed_dependency`／child exit `2` 收尾，
 `missing_source_symbols=[1569]`、當日 TPEX technical receipt 只到 9/17，
 `prospective_available=false`，因此 live capture 被保守阻擋。有效 captures 仍是 9/15–17
 三份、18 rows、matured=0；這是同日 source custody 缺件，不把 13:00 probe 回溯成早上 run 根因。
-有效核心 readback 見 [BankTaiwan learning readback](../../output/qa/banktaiwan_learning_readback_20260918/readback_20260918T130922Z_core.json)。
+有效核心 readback 見 [BankTaiwan learning readback](../../../output/qa/banktaiwan_learning_readback_20260918/readback_20260918T130922Z_core.json)。
 
 ## 最新官方 raw 恢復觀測與正式補入
 
@@ -25,7 +25,7 @@ bounded、`verify=True`、無重試的唯讀 GET。這次回應不是早先 403�
 payload 自帶 `source_date=20260918`，official afterTrading table 找到代號 `1569`：
 `Close=55.50`、`Open=52.00`、`High=57.00`、`Low=52.00`、`TradingShares=5,164,000`。
 Production parser 對保存 body 的 canonical row 也通過。隔離 raw、JSON 與 metadata 位於
-[heartbeat raw evidence](../../output/qa/tpex_source_acquisition_20260918/heartbeat_20260919T071913Z_after_trading_otc/)，
+[heartbeat raw evidence](../../../output/qa/tpex_source_acquisition_20260918/heartbeat_20260919T071913Z_after_trading_otc)，
 其中 metadata 記錄實際完成時間、參數、headers、TLS 設定與 hash。
 
 另有 Fubon／FinMind 候選回應的成交股數 `5,422,427`；它與本 official afterTrading
@@ -46,9 +46,9 @@ A 的受控 insert-only apply 以 exit `0` 完成，正式 readback 也為 `true
 - formal custody raw 為 `146419` bytes，SHA-256 仍為 `sha256:2eae9b5185bfde35ddb63ed6ed4d331f3a97a195229394a693db54ddc9739e62`；receipt 的 raw hash 與之相同。
 - backup 為 `D:\Min\Python\Project\FA_Data\meta_data\backup\twstock_tpex_daily_price_backfill_20260919_003431.db`；custody 及 CSV 路徑均保存於正式資料根目錄。
 
-獨立驗收原始結果見 [formal DB preflight/readback](../../output/qa/tpex_source_acquisition_20260918/formal_db_preflight_20260919T072937Z/independent_readback.json)，
-apply 前基線見 [preflight before apply](../../output/qa/tpex_source_acquisition_20260918/formal_db_preflight_20260919T072937Z/formal_db_preflight_before_apply.json)，
-而 A 的 apply evidence 見 [formal apply evidence](../../output/qa/tpex_source_acquisition_20260918/formal_apply_20260919/after_state.json)。
+獨立驗收原始結果見 [formal DB preflight/readback](../../../output/qa/tpex_source_acquisition_20260918/formal_db_preflight_20260919T072937Z/independent_readback.json)，
+apply 前基線見 [preflight before apply](../../../output/qa/tpex_source_acquisition_20260918/formal_db_preflight_20260919T072937Z/formal_db_preflight_before_apply.json)，
+而 A 的 apply evidence 見 [formal apply evidence](../../../output/qa/tpex_source_acquisition_20260918/formal_apply_20260919/after_state.json)。
 readback 只針對受影響日期及 backup 的既有 rows；未做全庫掃描，非 `20260918` 的未變更結論依
 insert-only 的日期輸入範圍與 backup 既有 rows hash 支持。
 
@@ -90,7 +90,7 @@ raw outputs 保存在被排除的 `output/qa/decision_evidence_capture_diagnosis
 - `mypy --explicit-package-bases app_module\update_service.py`：exit `0`，`Success: no issues found in 1 source file`。
 - `git diff --check`：無 whitespace error。
 
-readback 原始摘要為 `output/qa/decision_evidence_capture_readback_20260918/readback_20260918T1226Z.json`；完整 bounded 診斷與 raw log 索引見 [TPEX_SOURCE_GAP_20260918.md](../../output/qa/decision_evidence_capture_diagnosis_20260918/TPEX_SOURCE_GAP_20260918.md)。
+readback 原始摘要為 `output/qa/decision_evidence_capture_readback_20260918/readback_20260918T1226Z.json`；完整 bounded 診斷與 raw log 索引見 [TPEX_SOURCE_GAP_20260918.md](../../../output/qa/decision_evidence_capture_diagnosis_20260918/TPEX_SOURCE_GAP_20260918.md)。
 
 ## Run identity bounded audit
 

@@ -4,7 +4,26 @@ Graphify 是導航輔助；文件內容正確性、原驗收與 Scoped SSOT 不�
 
 目前文件導航以 [文檔索引](DOCUMENTATION_INDEX.md) 與各專區 README 為準；[2026-10-06 全文件目錄快照](../09_archive/DOCUMENTATION_CATALOG_20261006_HISTORY.md) 僅供追溯。圖譜用於跨文件／程式結構關係，來源事實仍應回讀原頁／原 code，不能把推論 edge 當完成證據。
 
-## 本輪文件整理的圖譜入口
+## 最新文件關聯圖（2026-12-30）
+
+本次依 Git 歷史中確認的 `R100` 改名關係，將 129 份封存 QA 中 421 條指向可取得目標的連結重定位。另有 21 條已缺失 output 產物的參照，也將相對路徑移回原預期 output 位置。合計更新 442 條連結，涉及 130 份封存文件，缺失產物未重建。pytest temporary artifact 亦標示為缺件，未用其他文件取代其內容。
+
+任務啟動基線是 `9f91b0dc3dade8d2517f3004b9f421830d805219`。工作期間 HEAD 前進兩個 commit，最終 v4 Graphify snapshot 固定於最新 HEAD `74ff5f3f88a67f8591672134a5959edf99295889`，新圖與建圖收據存於 ignored `output/qa/baldr_documentation_relationship_repair_20261230_v4/`。圖為 `graphify-out/graph.json`，報告為 `graphify-out/GRAPH_REPORT.md`，固定輸入、build summary 與 verifier 分別記錄在同一輸出目錄。固定 HEAD 內容、本輪明列的文件 overlay 以外的 dirty 文件內容均排除。
+
+舊收據所列 5,103 條「未於固定輸入中表示」不等於 5,103 條壞連結。另一份 2026-10-15 文件清晰度收據的 1,595 份文件、zero broken links 與 2,158 個圖譜外目標來自不同固定輸入與檢查方法，不直接比較為同一口徑。新圖仍是導覽用的本機 AST、Markdown 明示連結與 Feature Map 圖，沒有 semantic extraction 或外部傳輸。
+
+完整圖譜計數、Markdown 連結診斷、Obsidian 最終計數與保留範圍見 [12-30 更新收據](../06_qa/GRAPHIFY_DOCUMENT_RELATIONSHIP_REFRESH_20261229.md)。
+
+<a id="本輪文件整理的圖譜入口"></a>
+## 前次文件關聯圖（2026-12-29）
+
+本輪更新與範圍見[Graphify 文件關聯刷新收據（2026-12-29）](../06_qa/GRAPHIFY_DOCUMENT_RELATIONSHIP_REFRESH_20261229.md)。新版圖譜位於 ignored 本機輸出 `output/qa/baldr_documentation_reorganization_20261229/graphify-out/graph.json`，報告在同目錄的 `GRAPH_REPORT.md`，來源與驗證摘要見 `graphify_input_manifest.json`、`graphify_build_summary.json` 和 `graphify_final_verification.json`。查詢時明示 `--graph` 路徑，避免讀到根目錄舊圖。
+
+來源以固定 HEAD `041e0895369ac3cd13f90b39c8eca0d28be335d1` 為基線，正式 Python、測試路徑及一般文件使用該版本 Git blobs；本輪只對 Graph Guide、Feature Map 與 QA README 保存具名工作樹 overlay，沒有納入其他既有未提交內容。Production Python 只重抽基線後新增或變更的檔案，其餘 AST 由已通過的 2026-10-15 本機 Graphify 分塊沿用。Markdown 標題與明示連結、Feature Map 關係每輪重建。QA 收據僅以檔名導航節點納入，以免圖譜自我引用摘要正文。
+
+本輪使用 Graphify 0.9.11 本機 API，未做 semantic extraction、網路傳輸或 HTML／Vault 匯出。圖譜僅供導覽，節點、邊、社群與 unresolved 診斷數量見上方收據。根目錄 `graphify-out/` 與 Obsidian 的本機設定沒有改動。
+
+## 2026-10-15 既有圖譜（歷史）
 
 2026-10-15 文件整理使用隔離目錄 `output/qa/doc_clarity_graph_20261015/`。先看其中的 `graphify_final_verification.json`：只有 `passed=true` 才代表該輪建圖與來源核對完成；缺件或失敗時回到功能地圖與原文。完整圖在同目錄 `graphify-out/graph.json`，HTML 只顯示社群摘要。這些是 ignored 本機產物，換機缺件時依 manifest／recipe 重建，不作必要產品依賴。
 

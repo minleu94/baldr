@@ -10,7 +10,7 @@
 .\.venv\Scripts\python.exe C:\Users\archi\AppData\Local\Temp\c3c4_draft_luna_20260925_76de31a7\build_draft_manifest.py
 ```
 
-Builder 只重算目前工作樹的輸入 SHA，輸出至 [C3／C4 relevant suite draft manifest](C3_C4_RELEVANT_SUITE_DRAFT_MANIFEST_20260925.json)。它驗證既有 C2 manifest SHA，並在輸入缺檔或 AST parse error 時列出／停止；不執行任何測試。
+Builder 只重算目前工作樹的輸入 SHA，輸出至 [C3／C4 relevant suite draft manifest](../../06_qa/C3_C4_RELEVANT_SUITE_DRAFT_MANIFEST_20260925.json)。它驗證既有 C2 manifest SHA，並在輸入缺檔或 AST parse error 時列出／停止；不執行任何測試。
 
 ## C2 base 與目前 drift
 
@@ -54,7 +54,7 @@ R006 歷史記錄的四個 app→ML import failure 與本次 shadow guard residu
 3. `app_module/recommendation_calibration_consumer.py` → `ml_module.recommendation_calibration_training:RECOMMENDATION_RETURN_BASIS`
 4. `app_module/recommendation_calibration_consumer.py` → `ml_module.recommendation_calibration_training:recommendation_label_contract_id`
 
-目前 `MLShadowBoundaryGuard.inspect()` 的獨立靜態輸出是 **11 occurrences／10 distinct diagnostics／583 files**，內容及各 import site owner 見 [R026 exact allowlist QA](ML_SHADOW_BOUNDARY_R026_EXACT_ALLOWLIST_QA_20260925.md)。`tests/test_ml_shadow_dependency_boundary.py` 的 fixture 正／負例 12 passed；repository-wide assertion 仍因該 11 個既有 Restated/allocation occurrences 失敗。這些 current shadow residual 不代表 R006 的前四條又失敗，也不能將 repository-wide test 記為 green。
+目前 `MLShadowBoundaryGuard.inspect()` 的獨立靜態輸出是 **11 occurrences／10 distinct diagnostics／583 files**，內容及各 import site owner 見 [R026 exact allowlist QA](../../06_qa/ML_SHADOW_BOUNDARY_R026_EXACT_ALLOWLIST_QA_20260925.md)。`tests/test_ml_shadow_dependency_boundary.py` 的 fixture 正／負例 12 passed；repository-wide assertion 仍因該 11 個既有 Restated/allocation occurrences 失敗。這些 current shadow residual 不代表 R006 的前四條又失敗，也不能將 repository-wide test 記為 green。
 
 R030 task 所述四項 Direct baseline 亦保持獨立分類，不與上述 11 個 shadow diagnostics 合併。V-ML-DIRECT／old-artifact class-path tests 只用 synthetic/controlled fixtures；R006 選定的 OOC head 與兩個 sidecarless legacy pickle class paths 仍為 unknown，不讀取或反序列化未知正式 bytes。C3/C4 只報告此限制與既有 custody，不把 unknown artifact 轉成新測試預設或 pass。
 

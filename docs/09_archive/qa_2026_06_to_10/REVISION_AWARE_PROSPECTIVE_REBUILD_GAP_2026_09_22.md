@@ -12,7 +12,7 @@ file SHA 是 `sha256:b681292c9ceab5dfe8b77b2c3311df687fbd856ae1a04fbb66b9ed298e3
 
 bounded reproduction 的呼叫鏈為：
 
-`recommendation_calibration_source_contract._prospective_feature_snapshot` → `MLHistoricalSnapshotProvider.load` → `check_daily_price_source_revision` → `_check_receipt`。gate 位於 [ml_daily_price_revision_gate.py](../../data_module/ml_daily_price_revision_gate.py) 的 `check_daily_price_source_revision`、`_check_receipt` 與既有 fail-closed policy；provider 在 [ml_historical_snapshot_provider.py](../../data_module/ml_historical_snapshot_provider.py) 讀取前呼叫它，source contract 只把例外型別轉成 blocked reason。現有 policy 會先讀 pending marker；它沒有完整 rows，所以對本次 requested symbols 保守採 all-symbol hold。
+`recommendation_calibration_source_contract._prospective_feature_snapshot` → `MLHistoricalSnapshotProvider.load` → `check_daily_price_source_revision` → `_check_receipt`。gate 位於 [ml_daily_price_revision_gate.py](../../../data_module/ml_daily_price_revision_gate.py) 的 `check_daily_price_source_revision`、`_check_receipt` 與既有 fail-closed policy；provider 在 [ml_historical_snapshot_provider.py](../../../data_module/ml_historical_snapshot_provider.py) 讀取前呼叫它，source contract 只把例外型別轉成 blocked reason。現有 policy 會先讀 pending marker；它沒有完整 rows，所以對本次 requested symbols 保守採 all-symbol hold。
 
 5/20 repair sidecar：
 

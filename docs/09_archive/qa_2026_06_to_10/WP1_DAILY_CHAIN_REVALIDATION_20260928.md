@@ -12,7 +12,7 @@ Wrapper 現在只接受本次 child stdout 中符合 CLI v3 schema 的終態 JSO
 - 相鄰 WP1 路由：69 passed、1 skipped，exit 0。
 - Targeted mypy、兩檔 py_compile 與 `git diff --check`：exit 0。
 
-完整命令、環境、程式雜湊與閉市 dry-run 的 DB 前後 metadata 見 [final_revalidation_receipt.json](../../output/qa/personal_daily_product_20260928/wp1_child_terminal_contract_01/final_revalidation_receipt.json)。程式與測試修改前雜湊分別為 `8fe0cc43882d1cfe5846843921919a988fb58066d161d3cb5e0bb1e619171703` 及 `5dd99f8ef98ce4139c81c804b42baf30e4371e7e2f302cd779af7981e1a94645`；修改後 SHA 由該收據固定。
+完整命令、環境、程式雜湊與閉市 dry-run 的 DB 前後 metadata 見 [final_revalidation_receipt.json](../../../output/qa/personal_daily_product_20260928/wp1_child_terminal_contract_01/final_revalidation_receipt.json)。程式與測試修改前雜湊分別為 `8fe0cc43882d1cfe5846843921919a988fb58066d161d3cb5e0bb1e619171703` 及 `5dd99f8ef98ce4139c81c804b42baf30e4371e7e2f302cd779af7981e1a94645`；修改後 SHA 由該收據固定。
 
 ## 2026-09-28 隔離 dry-run
 
@@ -22,7 +22,7 @@ Wrapper 現在只接受本次 child stdout 中符合 CLI v3 schema 的終態 JSO
 
 ## 剩餘外部條件
 
-下一個官方開市日仍需先具備同日 canonical recommendation snapshot 與成功 pipeline status；二者需有相符的 result/cohort/date/clock identity，並經保存結果 readback。只有這個 pair 可用後，才可在隔離 root 驗證真 child 終態 receipt、canonical readback 與同日重跑冪等。既有 2026-09-24 historical probe 已記錄 snapshot/pipeline 身分不相符與 pipeline failed，詳見 [歷史 rehearsal](WP1_REAL_CHILD_REHEARSAL_20260928.md)；舊 receipt 未改寫。
+下一個官方開市日仍需先具備同日 canonical recommendation snapshot 與成功 pipeline status；二者需有相符的 result/cohort/date/clock identity，並經保存結果 readback。只有這個 pair 可用後，才可在隔離 root 驗證真 child 終態 receipt、canonical readback 與同日重跑冪等。既有 2026-09-24 historical probe 已記錄 snapshot/pipeline 身分不相符與 pipeline failed，詳見 [歷史 rehearsal](../../06_qa/WP1_REAL_CHILD_REHEARSAL_20260928.md)；舊 receipt 未改寫。
 
 本次未執行自然 scheduler，也未得到正常開市日的 fresh pair；未驗證自然 20-session outcome 成熟。Outcome 路由的測試通過只證明程式語義，不代表實際樣本已成熟或產生正式績效。
 
@@ -36,6 +36,6 @@ Input fingerprint 升至 v3，綁定 `history_start_date`、`max_decision_dates`
 
 Terminal reuse 現在先以 8 MiB 上限、no-follow reader 讀 latest status，再要求它指向同日期、同 run ID 的 runs-root receipt；receipt 以 16 MiB 上限 no-follow 讀回，核實 latest 所存 raw SHA-256，並比較終態 payload 的完整欄位。tamper、缺欄、超限或 unsafe read 都不重用，轉為新 attempt。只在 latest projection 存 `terminal_receipt_sha256`；不可變 run receipt 本身不做自我雜湊。這是 wrapper 終態／冪等控制，不證明 child 以外的整條每日產品鏈已自然通過。
 
-本輪隔離驗證路由 `tests/test_banktaiwan_recommendation_learning_operational.py` + `tests/test_official_trading_calendar.py` 得到 38 passed、4 skipped、exit 0；定向 mypy 1 source、兩檔 `py_compile` 與兩檔 `git diff --check` 均 exit 0。測試加入 failed child 與 closed-day skip 混合負例、三種 replay/calendar fingerprint 變化、run receipt tamper、bounded reader 拒讀、oversize 與 symlink 條件控制。完整命令、PROFILE=test 隔離變數、log 與雜湊見 [follow-up 收據](../../output/qa/personal_daily_product_20260928/wp1_terminal_reuse_fingerprint_followup_01/receipt.json)（SHA-256 `d236c88ef03d3ac936396fd81ece5c48bc53fd70ea87f790454a861132965244`）；pytest log SHA-256 `2d688b06c299d8c314111fd6deaf684f7e6cd93b19e36a58259d5f4e2d012a44`。
+本輪隔離驗證路由 `tests/test_banktaiwan_recommendation_learning_operational.py` + `tests/test_official_trading_calendar.py` 得到 38 passed、4 skipped、exit 0；定向 mypy 1 source、兩檔 `py_compile` 與兩檔 `git diff --check` 均 exit 0。測試加入 failed child 與 closed-day skip 混合負例、三種 replay/calendar fingerprint 變化、run receipt tamper、bounded reader 拒讀、oversize 與 symlink 條件控制。完整命令、PROFILE=test 隔離變數、log 與雜湊見 [follow-up 收據](../../../output/qa/personal_daily_product_20260928/wp1_terminal_reuse_fingerprint_followup_01/receipt.json)（SHA-256 `d236c88ef03d3ac936396fd81ece5c48bc53fd70ea87f790454a861132965244`）；pytest log SHA-256 `2d688b06c299d8c314111fd6deaf684f7e6cd93b19e36a58259d5f4e2d012a44`。
 
 這些均為隔離測試與靜態檢查；沒有打開正式 `D:` DB、沒有執行正式 child、updater 或 scheduler，也沒有宣稱 2026-09-28 休市日的 child 成功。下一個正常交易日的 fresh 同日 snapshot/pipeline pair 與自然排程仍待驗。

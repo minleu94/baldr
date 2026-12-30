@@ -4,7 +4,7 @@
 >
 > 基準：目前 HEAD 031e11ab（feat: complete continuity review workbench R1）。主要結果與節點來源為 docs/06_qa/CONTINUITY_REVIEW_WORKBENCH_R1_QA_2026_09_15.md。
 >
-> **歷史快照：** 本文中的 inventory 數字與「目前 HEAD」只描述 2026-09-15 triage。較新的唯讀 inventory 核對見 [文件治理狀態矩陣](../00_core/DOCUMENTATION_STATUS_MATRIX_20261009.md)；不得把本文 836／831／5 的數字當作目前清冊。
+> **歷史快照：** 本文中的 inventory 數字與「目前 HEAD」只描述 2026-09-15 triage。較新的唯讀 inventory 核對見 [文件治理狀態矩陣](../../00_core/DOCUMENTATION_STATUS_MATRIX_20261009.md)；不得把本文 836／831／5 的數字當作目前清冊。
 
 ## 結論摘要
 

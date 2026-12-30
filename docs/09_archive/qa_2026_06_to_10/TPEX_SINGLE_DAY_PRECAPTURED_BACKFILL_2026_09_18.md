@@ -26,7 +26,7 @@ provenance、既有 CSV 與 DB 內容衝突會先檢查；custody 與 CSV 實際
 - strict diagnostics：147，其中 `invalid_stock_code=126`（非四碼股票列／特殊證券）與 `invalid_price=21`（停牌或無有效收盤價）
 - CLI dry-run：exit 0，`ready_for_apply=true`；隔離 DB／output 下沒有正式 custody、CSV 或 DB 寫入
 
-CLI 原始輸出保存在 [real_9_17_dry_run.txt](../../output/qa/tpex_precaptured_contract_20260918/real_9_17_dry_run.txt)，metadata 由同一份既有 receipt 轉換，沒有手抄 stdout。9/17 raw 僅作 parser／contract compatibility check，不能替代 9/18，也沒有產生 natural credit。
+CLI 原始輸出保存在 [real_9_17_dry_run.txt](../../../output/qa/tpex_precaptured_contract_20260918/real_9_17_dry_run.txt)，metadata 由同一份既有 receipt 轉換，沒有手抄 stdout。9/17 raw 僅作 parser／contract compatibility check，不能替代 9/18，也沒有產生 natural credit。
 
 ## 2026-09-18 official raw 正式補入
 
@@ -38,4 +38,4 @@ CLI 原始輸出保存在 [real_9_17_dry_run.txt](../../output/qa/tpex_precaptur
 
 正式結果如下：9/18 日期 rows 為 1,958（增量 868），1569 為開 `52.0`／高 `57.0`／低 `52.0`／收 `55.5`／成交股數 `5,164,000`／成交筆數 `2,537`／成交金額 `281,868,400`；CSV `D:\Min\Python\Project\FA_Data\daily_price_tpex\20260918.csv` 有 868 rows，SHA-256 `sha256:0885957af1ce0039858dc4293e858b7aab8a2c1bc2618b4f14ee510eb3211664`；custody raw／receipt 位於 `D:\Min\Python\Project\FA_Data\output\scheduled\daily_price_source_custody\tpex\20260918\2eae9b5185bfde35`，receipt raw hash 一致；DB backup 為 `D:\Min\Python\Project\FA_Data\meta_data\backup\twstock_tpex_daily_price_backfill_20260919_003431.db`（SHA-256 `sha256:a5c57014253738a826a155071a30667338c7a7807ae9a0785cf33f29b3e2a99f`）。custody receipt 仍標示 `historical_pit_status=not_proven_by_after_close_capture`、`formal_source_contract_eligible=false`，因此本次補入只恢復市場資料完整性，不增加 natural、calibration、promotion 或 broker credit。
 
-正式 apply 前後與 readback 摘要保存在 [before_state.json](../../output/qa/tpex_source_acquisition_20260918/formal_apply_20260919/before_state.json)、[after_state.json](../../output/qa/tpex_source_acquisition_20260918/formal_apply_20260919/after_state.json)；完整 apply stdout 在 [formal_apply.txt](../../output/qa/tpex_source_acquisition_20260918/formal_apply_20260919/formal_apply.txt)。
+正式 apply 前後與 readback 摘要保存在 [before_state.json](../../../output/qa/tpex_source_acquisition_20260918/formal_apply_20260919/before_state.json)、[after_state.json](../../../output/qa/tpex_source_acquisition_20260918/formal_apply_20260919/after_state.json)；完整 apply stdout 在 [formal_apply.txt](../../../output/qa/tpex_source_acquisition_20260918/formal_apply_20260919/formal_apply.txt)。

@@ -34,7 +34,7 @@
 
 ## 文件歸位與封存
 
-一般文件按主題放入各區。日期化任務交接與 QA 證據放入 `06_qa/`，同一任務有三份以上時可建立子目錄並登記至主題索引。封存前核對現行引用及 Gate 狀態，記錄原路徑、原始 bytes、SHA-256、當時效力和替代入口。根目錄另保留 Obsidian 的 `Baldr_Documents.base`。
+一般文件按主題放入各區。日期化任務交接與 QA 證據放入 `06_qa/`，同一任務有三份以上時可建立子目錄並登記至主題索引。封存前核對現行引用及 Gate 狀態，記錄原路徑、原始 bytes、SHA-256、當時效力和替代入口。根目錄另保留 Obsidian 的[文件視圖](Baldr_Documents.base)。
 
 本次根目錄盤點的原件、雜湊與替代入口見[專案目錄盤點封存](09_archive/root_document_archive_20261216/README.md)。完整規則見[文件結構](00_core/DOCUMENTATION_STRUCTURE.md)與[文件覆蓋地圖](00_core/DOC_COVERAGE_MAP.md)。
 

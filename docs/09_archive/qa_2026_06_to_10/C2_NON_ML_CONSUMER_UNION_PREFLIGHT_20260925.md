@@ -10,10 +10,10 @@
 
 ## 修正摘要
 
-- [portfolio_view.py](../../ui_qt/views/portfolio_view.py)：延後還原 splitter 尺寸時，將 `QTimer.singleShot` 綁定至 `PortfolioView` receiver；view 銷毀後 Qt 會取消該 callback。
-- [user_declared_holding_research_widget.py](../../ui_qt/widgets/user_declared_holding_research_widget.py)：worker 的 `finished`、`error`、`cancelled` 改連至 widget receiver slots，不再由 lambda 捕捉 widget、model 或 button。既有 generation、selection 與 worker release 流程仍由原 handlers 處理。
-- [test_ui_qt_portfolio_view.py](../../tests/test_ui_qt_portfolio_view.py)：`test_portfolio_drill_down_passes_selected_stock_to_parent` 現先呼叫既有 `app()` helper。原單測在 `QApplication` 建立前先建 `QWidget`，Windows 子程序會以 `-1073740791` 結束；加入 setup 後單例、pair 與三檔路由皆通過。
-- [test_ui_qt_user_declared_holding_research.py](../../tests/test_ui_qt_user_declared_holding_research.py)：以 barrier 測試 worker 尚未完成時刪除 parent，確認晚到 signal 不觸及已刪除的 table model 或按鈕。
+- [portfolio_view.py](../../../ui_qt/views/portfolio_view.py)：延後還原 splitter 尺寸時，將 `QTimer.singleShot` 綁定至 `PortfolioView` receiver；view 銷毀後 Qt 會取消該 callback。
+- [user_declared_holding_research_widget.py](../../../ui_qt/widgets/user_declared_holding_research_widget.py)：worker 的 `finished`、`error`、`cancelled` 改連至 widget receiver slots，不再由 lambda 捕捉 widget、model 或 button。既有 generation、selection 與 worker release 流程仍由原 handlers 處理。
+- [test_ui_qt_portfolio_view.py](../../../tests/test_ui_qt_portfolio_view.py)：`test_portfolio_drill_down_passes_selected_stock_to_parent` 現先呼叫既有 `app()` helper。原單測在 `QApplication` 建立前先建 `QWidget`，Windows 子程序會以 `-1073740791` 結束；加入 setup 後單例、pair 與三檔路由皆通過。
+- [test_ui_qt_user_declared_holding_research.py](../../../tests/test_ui_qt_user_declared_holding_research.py)：以 barrier 測試 worker 尚未完成時刪除 parent，確認晚到 signal 不觸及已刪除的 table model 或按鈕。
 
 ## Freeze manifest
 
@@ -96,7 +96,7 @@ HEAD：`bec423eef1d9e9d4a32410dac96cd233304489aa`
 
 目前 R020 的獨立 manifest（40 個 tests、6 個 sources，共 46 項；SHA-256 `3D27664FDB98E2607C57E6F85A2CD0DF4F17B8BFD5BC9D9E5768CC15390A63F2`）為零 drift；這只說明該份 manifest 與目前檔案一致，不代表 full V-REPLAY 已完成。上節 90P source-backed 路由是另一份有界補充證據，也不是 C2 full gate。
 
-C1 狀態以 [`C1_CHECKPOINT.md`](../../docs/01_architecture/target_architecture_2026_09_22/REFACTOR_REPORTS/C1_CHECKPOINT.md) 為準：最終 engineering gate 為 PASS。`C1_FULL_GATE_VALIDATION_REPORT.md` 的 `NOT PASSED` 是 reviewer／SOL 最終裁定前的 QA 執行快照，不是目前 C1 裁定。這不代表 C2 union 已通過；目前 80/54 manifest 漂移尚未重跑。
+C1 狀態以 [`C1_CHECKPOINT.md`](../../01_architecture/target_architecture_2026_09_22/REFACTOR_REPORTS/C1_CHECKPOINT.md) 為準：最終 engineering gate 為 PASS。`C1_FULL_GATE_VALIDATION_REPORT.md` 的 `NOT PASSED` 是 reviewer／SOL 最終裁定前的 QA 執行快照，不是目前 C1 裁定。這不代表 C2 union 已通過；目前 80/54 manifest 漂移尚未重跑。
 
 下一份可審的去重驗證 manifest 應在來源凍結後組成：既有 C1 42 個測試、C2 80 個測試、90P 補充路由新增的 7 個測試，再加 `tests/test_r019_scheduled_cutoff_provenance.py`、`tests/test_ui_qt_run_registry_compare.py` 與目前 R026 focused tests。按路徑去重，先重算並記錄所有 source/test SHA，再用 `-rs` 執行以保留 skip 原因；未完成該 route 前不把它稱為 C2 full PASS。R020、C2、`TMP-REC-04`、`TMP-NUM-01` 與 `TMP-ML-01` 仍 open。
 

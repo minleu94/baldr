@@ -18,7 +18,7 @@
 | 根目錄外部來源研究與舊 runbook | [2026-11-02 根目錄文件整理](root_document_archive_20261102/README.md)：集中索引、來源 hash 與現行狀態邊界。 |
 | 產品落差、程式規模、七庫比較與 Regime ML 研究 | [2026-10-12 研究基線](product_research_baseline_20261012/README.md)；固定來源版本，重構前沿用並做增量確認。 |
 | 架構與券商分點歷史原件 | [目標架構封存包](target_architecture_2026_09_22/README.md)、[券商分點封存包](broker_branch/README.md)。 |
-| 歷史 QA／完成收據 | [封存文件清單](#archive-document-catalog) 及 `qa_2026_06_to_10/`（2026-11-23 封存 169 份無入站引用之 2026-06～10 舊 QA）；仍有待驗收或 Gate 的 QA 從[現行 QA 導覽](../06_qa/README.md)進入。 |
+| 歷史 QA／完成收據 | [2026-06～10 QA 封存索引](qa_2026_06_to_10/README.md)列出本目錄目前存在的歷史收據。2026-11-23 的 169 份無入站引用是封存當時紀錄；2026-12-29 Obsidian 掃描辨識出 92 份 Markdown orphan，本索引補齊其導覽而不改寫收據狀態。仍有待驗收或 Gate 的 QA 從[現行 QA 導覽](../06_qa/README.md)進入。 |
 | 舊 plan/spec 與執行脈絡 | [開發計畫與規格追溯](#archive-plans-and-specs) 及 `superpowers/`（2026-11-23 補封存 147 份無入站引用之舊 plan/spec）；目前明確進行中的 plan 看 [Superpowers README](../superpowers/README.md)。 |
 | 舊提示詞、重建命令與日期化快照 | [Archive 根層直開風險導覽](#2026-10-10-archive-root-direct-open-review)。 |
 | 2026-12-20 核心文件瘦身原件 | [doc_cleanup_20261220](doc_cleanup_20261220/README.md)：`PROJECT_SNAPSHOT.md`、`UI_FEATURES_DOCUMENTATION.md`、`application_and_workspaces.md` 之逐位元組封存原件與 SHA-256。 |
@@ -74,13 +74,13 @@
 <a id="2026-10-09-strategy-scoring-governance"></a>
 ## 2026-10-09 Strategy & Scoring Governance plan/spec
 
-四份 2026-06-13 的策略評分治理 plan/spec 原文已封存至 `superpowers/plans/` 與 `superpowers/specs/`；原路徑保留相容導引。三份 plan 的 checklist 仍為 0/4、0/54、0/49，不因搬移補勾。現行 [Strategy Design Specification](../02_features/STRATEGY_DESIGN_SPECIFICATION.md) 承接策略規則入口；[Walk Forward Comparison Report](../06_qa/WALK_FORWARD_COMPARISON_REPORT.md) 的結果限於 10 檔、單一策略 bounded pilot，不代表跨策略或全市場通過；quantile 操作仍依 [Application Manual](../07_guides/APPLICATION_MANUAL.md) 判讀。
+四份 2026-06-13 的策略評分治理 plan/spec 原文已封存至 `superpowers/plans/` 與 `superpowers/specs/`；舊路徑以文字留存，封存原件由下列連結直接導覽。三份 plan 的 checklist 仍為 0/4、0/54、0/49，不因搬移補勾。現行 [Strategy Design Specification](../02_features/STRATEGY_DESIGN_SPECIFICATION.md) 承接策略規則入口；[Walk Forward Comparison Report](../06_qa/WALK_FORWARD_COMPARISON_REPORT.md) 的結果限於 10 檔、單一策略 bounded pilot，不代表跨策略或全市場通過；quantile 操作仍依 [Application Manual](../07_guides/APPLICATION_MANUAL.md) 判讀。
 
 | 原計畫／規格 | Archive 原文 |
 |---|---|
-| [治理總計畫原路徑導引](../superpowers/plans/2026-06-13-strategy-scoring-governance.md) | [Archive plan 原文](superpowers/plans/2026-06-13-strategy-scoring-governance.md) |
-| [A：回測門檻原路徑導引](../superpowers/plans/2026-06-13-strategy-scoring-governance-a-backtest.md) | [Archive plan 原文](superpowers/plans/2026-06-13-strategy-scoring-governance-a-backtest.md) |
-| [B：推薦排名原路徑導引](../superpowers/plans/2026-06-13-strategy-scoring-governance-b-recommendation.md) | [Archive plan 原文](superpowers/plans/2026-06-13-strategy-scoring-governance-b-recommendation.md) |
+| `docs/superpowers/plans/2026-06-13-strategy-scoring-governance.md` | [Archive plan 原文](superpowers/plans/2026-06-13-strategy-scoring-governance.md) |
+| `docs/superpowers/plans/2026-06-13-strategy-scoring-governance-a-backtest.md` | [Archive plan 原文](superpowers/plans/2026-06-13-strategy-scoring-governance-a-backtest.md) |
+| `docs/superpowers/plans/2026-06-13-strategy-scoring-governance-b-recommendation.md` | [Archive plan 原文](superpowers/plans/2026-06-13-strategy-scoring-governance-b-recommendation.md) |
 | [治理設計規格原路徑導引](../superpowers/specs/2026-06-13-strategy-scoring-governance-design.md) | [Archive spec 原文](superpowers/specs/2026-06-13-strategy-scoring-governance-design.md) |
 
 來源／Archive bytes、SHA-256、LF-normalized Git identities 與引用判讀見 [Coverage History Entry 164](DOC_COVERAGE_HISTORY_2026.md#coverage-entry-164)；全體計畫清單見 [plan/spec manifest](SUPERPOWERS_PLAN_SPEC_ARCHIVE_MANIFEST_20261006.md)。
@@ -190,7 +190,7 @@
 <a id="2026-10-09-qt-shutdown-teardown-bounded-qa"></a>
 ## 2026-10-09 Qt MainWindow shutdown teardown bounded QA
 
-- [Qt MainWindow shutdown teardown 修正 QA（2026-09-15）](QT_SHUTDOWN_TEARDOWN_FIX_QA_2026_09_15.md)：保存 production MainWindow 在 `QApplication.exec()` 返回後的 Qt teardown hang 修正與 bounded 驗收。它沒有證明舊 memory-write popup 同根因，也沒有驗收仍在 QA 的 [Native crash read-only follow-up](../06_qa/QT_NATIVE_CRASH_READONLY_FOLLOWUP_2026_09_15.md) 或獨立 [SQLite inspector shutdown probe](../06_qa/QT_SQLITE_INSPECTOR_SHUTDOWN_PROBE_2026_09_15.md)。原 QA 路徑保留短導引；原文 bytes／SHA 與引用核對見 [Coverage History Entry 100](DOC_COVERAGE_HISTORY_2026.md#coverage-entry-100)。
+- [Qt MainWindow shutdown teardown 修正 QA（2026-09-15）](QT_SHUTDOWN_TEARDOWN_FIX_QA_2026_09_15.md)：保存 production MainWindow 在 `QApplication.exec()` 返回後的 Qt teardown hang 修正與 bounded 驗收。它沒有證明舊 memory-write popup 同根因，也沒有驗收仍在 QA 的 [Native crash read-only follow-up](../06_qa/QT_NATIVE_CRASH_READONLY_FOLLOWUP_2026_09_15.md) 或獨立 [SQLite inspector shutdown probe](qa_2026_06_to_10/QT_SQLITE_INSPECTOR_SHUTDOWN_PROBE_2026_09_15.md)。原 QA 路徑保留短導引；原文 bytes／SHA 與引用核對見 [Coverage History Entry 100](DOC_COVERAGE_HISTORY_2026.md#coverage-entry-100)。
 
 <a id="2026-10-09-position-health-calendar-cache-isolation-qa"></a>
 ## 2026-10-09 Position Health calendar-cache 測試隔離 QA
@@ -221,7 +221,7 @@
 
 ## 2026-10-09 V4.2 C 線每日決策工作台 9/12 QA 歷史
 
-- [V4.2 C 線每日決策工作台 QA handoff（2026-09-12）](V4_2_C_DAILY_DECISION_WORKBENCH_QA_HANDOFF_2026_09_12_HISTORY.md)：保留該輪 bounded UI／read-model adapter 測試結果與人工／視覺驗證限制。後續整合證據已在主線；目前操作看 [Application Manual Supplements](../07_guides/APPLICATION_MANUAL_SUPPLEMENTS.md)，presentation-only 邊界看 [System Architecture](../01_architecture/system_architecture.md)。整體跨頁流程仍由 QA 的 [open acceptance plan](../06_qa/CROSS_PAGE_DECISION_JOURNEY_ACCEPTANCE_PLAN_2026_09_15.md) 追蹤，不能把此 handoff 當作全流程結案。原 QA 路徑保留導引，原件 bytes／SHA 見 [Coverage History Entry 123](DOC_COVERAGE_HISTORY_2026.md#coverage-entry-123)。
+- [V4.2 C 線每日決策工作台 QA handoff（2026-09-12）](V4_2_C_DAILY_DECISION_WORKBENCH_QA_HANDOFF_2026_09_12_HISTORY.md)：保留該輪 bounded UI／read-model adapter 測試結果與人工／視覺驗證限制。後續整合證據已在主線；目前操作看 [Application Manual Supplements](../07_guides/APPLICATION_MANUAL_SUPPLEMENTS.md)，presentation-only 邊界看 [System Architecture](../01_architecture/system_architecture.md)。整體跨頁流程仍由 QA 的 [open acceptance plan](qa_2026_06_to_10/CROSS_PAGE_DECISION_JOURNEY_ACCEPTANCE_PLAN_2026_09_15.md) 追蹤，不能把此 handoff 當作全流程結案。原 QA 路徑保留導引，原件 bytes／SHA 見 [Coverage History Entry 123](DOC_COVERAGE_HISTORY_2026.md#coverage-entry-123)。
 
 ## 2026-10-09 Weekly Natural Evidence 9/20 歷史快照
 
@@ -255,7 +255,7 @@
 ## 2026-10-09 Month 5 Fundamental 主序列歷史備忘錄
 
 - [Month 5 Fundamental 主序列備忘錄原文](superpowers/plans/2026-06-16-month5-fundamental-main-sequence.md)：保存 2026-06-16 的五步基本面工作排序。原文自述為 sequencing memo，不是 execution plan。此處舊稱「Month 5 Fundamental」不等同 [6M Roadmap 現行 Month 5 / Gate 5](../00_core/ROADMAP_6M_ENGINEERING.md) 的 signal effectiveness、ablation 與 pruning 順序。
-- memo 列出的 [availability entrypoint](../superpowers/plans/2026-06-16-month5-availability-data-entrypoint.md)、[SQLite migration](../superpowers/plans/2026-06-16-month5-fundamental-sqlite-migration-v1.md)、[revenue factor pack](../superpowers/plans/2026-06-16-month5-revenue-factor-pack-v1.md)、[valuation data layer](../superpowers/plans/2026-06-16-month5-valuation-data-layer-v1.md) 與 [abnormal diagnostics](../superpowers/plans/2026-06-16-month5-abnormal-fundamental-diagnostics.md) 仍是各自獨立的歷史計畫；歸檔 memo 不替這五份文件判定完成或授權狀態。
+- memo 列出的 [availability entrypoint](superpowers/plans/2026-06-16-month5-availability-data-entrypoint.md)、[SQLite migration](superpowers/plans/2026-06-16-month5-fundamental-sqlite-migration-v1.md)、[revenue factor pack](superpowers/plans/2026-06-16-month5-revenue-factor-pack-v1.md)、[valuation data layer](superpowers/plans/2026-06-16-month5-valuation-data-layer-v1.md) 與 [abnormal diagnostics](superpowers/plans/2026-06-16-month5-abnormal-fundamental-diagnostics.md) 仍是各自獨立的歷史計畫；歸檔 memo 不替這五份文件判定完成或授權狀態。
 - 目前狀態與基本面實際邊界看 [PROJECT_SNAPSHOT](../00_core/PROJECT_SNAPSHOT.md)、[system architecture](../01_architecture/system_architecture.md)、[Fundamental Source Inventory](../03_data/FUNDAMENTAL_SOURCE_INVENTORY.md) 與 [QA 主題地圖](../06_qa/README.md)。舊路徑導引與逐檔 bytes／SHA 見 [Coverage History Entry 148](DOC_COVERAGE_HISTORY_2026.md#coverage-entry-148)。
 
 ## 2026-10-08 資料實作摘要
@@ -280,7 +280,7 @@
 ### 2026-10-08 Data and source-owner receipts
 
 - **資料／介面快照**：[Data Update display refresh（8/30）](DATA_UPDATE_DISPLAY_REFRESH_2026_08_30.md)、[Formal data reconciliation（8/06）](FORMAL_DATA_RECONCILIATION_2026_08_06.md)。這些是當日觀察，不是目前資料可得性或正式完成結論。
-- **Source／owner bounded evidence**：[Owner production readiness（8/06）](OWNER_PRODUCTION_READINESS_2026_08_06.md)、[P0 license capture（8/28）](P0_LICENSE_EVIDENCE_CAPTURE_2026_08_28.md)、[P0 MOPS owner packet（8/28）](P0_MOPS_OWNER_PACKET_REFRESH_2026_08_28.md)、[TWSE T86 20-day pilot](TWSE_T86_20_DAY_CANDIDATE_PILOT_2026_07.md)。保留原授權、provenance、coverage 與 pilot 邊界；T86 後續觀察見 [9/21 data contract repair](../06_qa/SCHEDULED_DATA_CONTRACT_REPAIR_2026_09_21.md) 與 [10/03 scheduler diagnosis](../06_qa/SCHEDULER_REMAINING_DIAGNOSIS_20261003.md)，來源採納仍看 [V2.3 P0 source acceptance register](../06_qa/V2_3_P0_SOURCE_ACCEPTANCE_REGISTER.md)。較新的 P0 handoff 見 [8/30 evidence refresh](../06_qa/P0_EVIDENCE_REFRESH_2026_08_30.md)，目前狀態看 [PROJECT_SNAPSHOT](../00_core/PROJECT_SNAPSHOT.md)。
+- **Source／owner bounded evidence**：[Owner production readiness（8/06）](OWNER_PRODUCTION_READINESS_2026_08_06.md)、[P0 license capture（8/28）](P0_LICENSE_EVIDENCE_CAPTURE_2026_08_28.md)、[P0 MOPS owner packet（8/28）](P0_MOPS_OWNER_PACKET_REFRESH_2026_08_28.md)、[TWSE T86 20-day pilot](TWSE_T86_20_DAY_CANDIDATE_PILOT_2026_07.md)。保留原授權、provenance、coverage 與 pilot 邊界；T86 後續觀察見 [9/21 data contract repair](../06_qa/SCHEDULED_DATA_CONTRACT_REPAIR_2026_09_21.md) 與 [10/03 scheduler diagnosis](../06_qa/SCHEDULER_REMAINING_DIAGNOSIS_20261003.md)，來源採納仍看 [V2.3 P0 source acceptance register](../06_qa/V2_3_P0_SOURCE_ACCEPTANCE_REGISTER.md)。較新的 P0 handoff 見 [8/30 evidence refresh](qa_2026_06_to_10/P0_EVIDENCE_REFRESH_2026_08_30.md)，目前狀態看 [PROJECT_SNAPSHOT](../00_core/PROJECT_SNAPSHOT.md)。
 
 ### 2026-10-08 Prospective Formal clock history
 
@@ -348,16 +348,16 @@ Luna B handoff 與 pre-integration [Project Consolidation Review](../06_qa/PROJE
 - [終極決策工作台整合缺口矩陣（9/14）](ULTIMATE_DECISION_WORKBENCH_2026_09_14.md)
 - [終極目標產品完成度與下一增量稽核（9/15）](ULTIMATE_NEXT_INCREMENT_AUDIT_2026_09_15.md)
 - [Decision Continuity write-path audit（9/14）](DECISION_CONTINUITY_WRITE_PATH_AUDIT_2026_09_14.md)
-- [Continuity Review Loop pre-R1 gap audit（9/15）](CONTINUITY_REVIEW_LOOP_GAP_AUDIT_2026_09_15.md)：保留 R1 前的 gap baseline；後續已驗收唯讀 due projection、Portfolio identity guard 與 Workbench exact drilldown，詳見 [R1 QA](../06_qa/CONTINUITY_REVIEW_WORKBENCH_R1_QA_2026_09_15.md)。完整跨頁旅程仍看留在 QA 的 [acceptance plan](../06_qa/CROSS_PAGE_DECISION_JOURNEY_ACCEPTANCE_PLAN_2026_09_15.md)。
+- [Continuity Review Loop pre-R1 gap audit（9/15）](CONTINUITY_REVIEW_LOOP_GAP_AUDIT_2026_09_15.md)：保留 R1 前的 gap baseline；後續已驗收唯讀 due projection、Portfolio identity guard 與 Workbench exact drilldown，詳見 [R1 QA](qa_2026_06_to_10/CONTINUITY_REVIEW_WORKBENCH_R1_QA_2026_09_15.md)。完整跨頁旅程仍看留在 QA 的 [acceptance plan](qa_2026_06_to_10/CROSS_PAGE_DECISION_JOURNEY_ACCEPTANCE_PLAN_2026_09_15.md)。
 
 ### 2026-10-08 Early decision and industry journey receipts
 
-八份 2026-09-14／15 收據保存當時的 bounded write-path、read-model、UI、watchlist 儲存啟用、MainWindow shutdown／child readback、日期化 daily investment snapshot、synthetic-fixture MainWindow acceptance 與 current-research industry smoke。Decision／Outcome 的後續 reader 證據看 [R1 Workbench QA](../06_qa/CONTINUITY_REVIEW_WORKBENCH_R1_QA_2026_09_15.md)，目前更完整的驗收範圍仍由 [open acceptance plan](../06_qa/CROSS_PAGE_DECISION_JOURNEY_ACCEPTANCE_PLAN_2026_09_15.md) 追蹤；產業 smoke 的 PIT eligible 為 0，較新 provenance、UI observation 與 source/caller gate 看 [WP2 current provenance](../06_qa/WP2_INDUSTRY_INDEX_CURRENT_PROVENANCE_20260928.md)、[WP2 UI observation](../06_qa/WP2_INDUSTRY_INDEX_UI_OBSERVATION_20260928.md)、[PIT taxonomy](../06_qa/PIT_TAXONOMY_DAILY_SOURCE_QA_2026_09_15.md) 與 [industry caller acceptance](../06_qa/PIT_INDUSTRY_CALLER_ACCEPTANCE_QA_2026_09_15.md)。MainWindow acceptance 使用 synthetic Market／Industry 與 Portfolio fixtures，不代表自然／正式 outcome 或 PIT qualification 已成立。screenshots、capture manifest、raw JSON 與 runner logs 均為本機 sidecar，未隨文件封存。
+八份 2026-09-14／15 收據保存當時的 bounded write-path、read-model、UI、watchlist 儲存啟用、MainWindow shutdown／child readback、日期化 daily investment snapshot、synthetic-fixture MainWindow acceptance 與 current-research industry smoke。Decision／Outcome 的後續 reader 證據看 [R1 Workbench QA](qa_2026_06_to_10/CONTINUITY_REVIEW_WORKBENCH_R1_QA_2026_09_15.md)，目前更完整的驗收範圍仍由 [open acceptance plan](qa_2026_06_to_10/CROSS_PAGE_DECISION_JOURNEY_ACCEPTANCE_PLAN_2026_09_15.md) 追蹤；產業 smoke 的 PIT eligible 為 0，較新 provenance、UI observation 與 source/caller gate 看 [WP2 current provenance](qa_2026_06_to_10/WP2_INDUSTRY_INDEX_CURRENT_PROVENANCE_20260928.md)、[WP2 UI observation](qa_2026_06_to_10/WP2_INDUSTRY_INDEX_UI_OBSERVATION_20260928.md)、[PIT taxonomy](../06_qa/PIT_TAXONOMY_DAILY_SOURCE_QA_2026_09_15.md) 與 [industry caller acceptance](../06_qa/PIT_INDUSTRY_CALLER_ACCEPTANCE_QA_2026_09_15.md)。MainWindow acceptance 使用 synthetic Market／Industry 與 Portfolio fixtures，不代表自然／正式 outcome 或 PIT qualification 已成立。screenshots、capture manifest、raw JSON 與 runner logs 均為本機 sidecar，未隨文件封存。
 
 - [Decision Continuity Write Path Increment A QA（9/14）](DECISION_CONTINUITY_WRITE_PATH_QA_2026_09_14.md)
 - [Decision Continuity Increment B QA（9/14）](DECISION_CONTINUITY_INCREMENT_B_QA_2026_09_14.md)：保留當時 isolated widget smoke、exact identity 與 explicit watchlist storage activation 驗收；測試數字不是目前基線。
 - [Decision Continuity Increment C QA（9/14–15）](DECISION_CONTINUITY_INCREMENT_C_QA_2026_09_14.md)：保留當時 launcher／TPEX cancellation、MainWindow close lifecycle 與獨立 child readback；不代表完整跨頁 acceptance。
-- [Daily Investment Journey QA（9/14）](DAILY_INVESTMENT_JOURNEY_2026_09_14.md)：唯讀資料、evidence／learning projection 與未完成項的日期快照；後續 R1 補上有界 continuity 提醒與 identity 下鑽（見 [R1 QA](../06_qa/CONTINUITY_REVIEW_WORKBENCH_R1_QA_2026_09_15.md)），不代表自然成熟或完整產品驗收。候選數與 maturity 數字不作目前狀態。
+- [Daily Investment Journey QA（9/14）](DAILY_INVESTMENT_JOURNEY_2026_09_14.md)：唯讀資料、evidence／learning projection 與未完成項的日期快照；後續 R1 補上有界 continuity 提醒與 identity 下鑽（見 [R1 QA](qa_2026_06_to_10/CONTINUITY_REVIEW_WORKBENCH_R1_QA_2026_09_15.md)），不代表自然成熟或完整產品驗收。候選數與 maturity 數字不作目前狀態。
 - [真實 MainWindow 跨頁決策旅程 acceptance（9/15）](CROSS_PAGE_DECISION_JOURNEY_MAINWINDOW_2026_09_15.md)：當時的 bounded path 使用 synthetic upstream fixture；完整目前驗收範圍仍看 QA 中的 open acceptance plan。
 - [Decision → Outcome Journey read model QA（9/14）](DECISION_OUTCOME_JOURNEY_2026_09_14.md)
 - [Decision → Outcome Journey UI QA（9/14）](DECISION_OUTCOME_JOURNEY_UI_2026_09_14.md)
@@ -487,7 +487,7 @@ Luna B handoff 與 pre-integration [Project Consolidation Review](../06_qa/PROJE
 - [Pre-V2 非排程 readiness closeout（2026-07-06）](PRE_V2_NON_SCHEDULE_READINESS_CLOSEOUT_2026_07_06_HISTORY.md)：保留當時非時間型 V2.0 closeout 與仍待時間累積的限制；不得用來判定目前 readiness。
 - [ML Shadow 推論操作 closeout（2026-07-15）](ML_SHADOW_INFERENCE_OPERATIONS_CLOSEOUT_2026_07_15_HISTORY.md)：保留受控工程操作層結論及當時真實 frozen artifact smoke blocker；操作步驟仍看現行 runbook，模型資格仍看 Snapshot／現行 QA。
 - [SQLite inspector 關閉探測（2026-09-15）](QT_SQLITE_INSPECTOR_SHUTDOWN_PROBE_2026_09_15.md)：保留 bounded probe 收據；當時未重現問題，不代表排除所有競態。
-- [Program Readiness 稽核（2026-08-27）](PROGRAM_READINESS_AUDIT_2026_08_27.md)保存初版盤點；[8/28 cleanup 前快照](PROGRAM_READINESS_AUDIT_2026_08_28.md)保留授權清理前的容量與剩餘 blocker，兩者均非目前狀態。8/29 後續處置見 [Program Status Rebaseline](../06_qa/PROGRAM_STATUS_REBASELINE_2026_08_29.md) 與 [Storage Retention Cleanup](../06_qa/ML_RELEASE_V4_STORAGE_RETENTION_CLEANUP_2026_08_29.md)；目前 readiness 回 Snapshot。
+- [Program Readiness 稽核（2026-08-27）](PROGRAM_READINESS_AUDIT_2026_08_27.md)保存初版盤點；[8/28 cleanup 前快照](PROGRAM_READINESS_AUDIT_2026_08_28.md)保留授權清理前的容量與剩餘 blocker，兩者均非目前狀態。8/29 後續處置見 [Program Status Rebaseline](qa_2026_06_to_10/PROGRAM_STATUS_REBASELINE_2026_08_29.md) 與 [Storage Retention Cleanup](../06_qa/ML_RELEASE_V4_STORAGE_RETENTION_CLEANUP_2026_08_29.md)；目前 readiness 回 Snapshot。
 - [Prospective Formal Restart 被拒絕的 V2 staging（2026-08-27）](PROSPECTIVE_FORMAL_RESTART_CLOCK_2026_08_27_V2_STAGING_HISTORY.md)：v2 calibration identity 綁定錯誤而遭拒絕；v3 是當時 successor。保留 staging／PIT hash 作歷史證據，不可採用此 clock，現況看 Snapshot。
 - [測試資產整理與候選處置結案（2026-09-17）](TEST_ASSET_CONSOLIDATION_CLOSEOUT_2026_09_17.md)是當時 bounded inventory 與處置依據；閱讀方法沿革時，同看[已撤回估算的 V1](TEST_ASSET_RELATIONSHIP_AUDIT_2026_09_17.md)與[方法補正的 V2](TEST_ASSET_RELATIONSHIP_AUDIT_2026_09_17_V2.md)。V1 的重複數／可刪數與行數收益已撤回，V2 的歷史檔案數及 inventory 口徑也不能當目前狀態；139 組候選／1,107 檔只屬 bounded union，不是完整測試母體。
 
@@ -670,7 +670,7 @@ Factor Layer v1 的 [設計規格](superpowers/specs/2026-06-14-month-3-factor-l
 [初始 Spark execution plan 原文](superpowers/plans/2026-06-15-daily-decision-desk-spark-execution-plan.md) 與 [Month 4 closure plan 原文](superpowers/plans/2026-06-16-month4-daily-decision-desk-closure.md) 均已封存，各自舊路徑保留導引。初始 plan 要求新增頂層「每日決策」Tab，已由現行唯一入口「市場探索 > 市場總覽」取代；closure plan 記錄 service-backed v1 結案與驗證數字，但 Task 1–7 核取方塊仍未勾選，兩種狀態原樣保留。現況與操作分別看 [system architecture](../01_architecture/system_architecture.md) 與 [Application Manual §8](../07_guides/APPLICATION_MANUAL.md#8-每日決策-daily-decision-desk)。來源 bytes／SHA、替代入口與引用核對見 [Coverage History Entry 128](DOC_COVERAGE_HISTORY_2026.md#coverage-entry-128) 及 [manifest](SUPERPOWERS_PLAN_SPEC_ARCHIVE_MANIFEST_20261006.md)。
 ### 2026-10-08 Safe Refactor continuation plan
 
-[Safe Refactor continuation plan 原文](superpowers/plans/2026-07-11-safe-refactor-continuation.md) 已結案並移至 Archive；[舊路徑](../superpowers/plans/2026-07-11-safe-refactor-continuation.md) 保留導引。核准、shim／legacy removal audit、release healthcheck 與測試收據見 [原始 QA audit](../06_qa/SHIM_LEGACY_REMOVAL_AUDIT_2026-07-12.md) 和 [plan/spec manifest](SUPERPOWERS_PLAN_SPEC_ARCHIVE_MANIFEST_20261006.md)；目前架構以 system architecture 為準。
+[Safe Refactor continuation plan 原文](superpowers/plans/2026-07-11-safe-refactor-continuation.md) 已結案並移至 Archive；`docs/superpowers/plans/2026-07-11-safe-refactor-continuation.md` 在目前 vault 缺件，封存原件可從前述連結查閱。核准、shim／legacy removal audit、release healthcheck 與測試收據見 [原始 QA audit](qa_2026_06_to_10/SHIM_LEGACY_REMOVAL_AUDIT_2026-07-12.md) 和 [plan/spec manifest](SUPERPOWERS_PLAN_SPEC_ARCHIVE_MANIFEST_20261006.md)；目前架構以 system architecture 為準。
 ### 2026-10-08 Month 3 Portfolio Replay history
 
 Month 3 closure audit 與 8 份實作步驟全完成、各有 implementation commit 的 Portfolio Replay 計畫原文已歸檔：
@@ -698,7 +698,7 @@ Month 3 closure audit 與 8 份實作步驟全完成、各有 implementation com
 
 ### 2026-10-08 TPEX daily-price backfill plan
 
-[2026-06 TPEX daily-price backfill plan](superpowers/plans/2026-06-16-tpex-daily-price-backfill.md) 已結案並移至 Archive，舊路徑保留導引。原計畫與 `8d02af91e` 文件 closeout 相符；它描述的 OpenAPI 流程早於後來新增的 official raw custody、capture metadata、CSV／DB preflight 與 PIT 限制。現行操作看 [Application Manual](../07_guides/APPLICATION_MANUAL.md)，後續正式驗收看 [2026-09-18 TPEX backfill QA](../06_qa/TPEX_SINGLE_DAY_PRECAPTURED_BACKFILL_2026_09_18.md)。
+[2026-06 TPEX daily-price backfill plan](superpowers/plans/2026-06-16-tpex-daily-price-backfill.md) 已結案並移至 Archive。舊路徑以文字記錄，封存原件可由此頁連結查閱。原計畫與 `8d02af91e` 文件 closeout 相符；它描述的 OpenAPI 流程早於後來新增的 official raw custody、capture metadata、CSV／DB preflight 與 PIT 限制。現行操作看 [Application Manual](../07_guides/APPLICATION_MANUAL.md)，後續正式驗收看 [2026-09-18 TPEX backfill QA](qa_2026_06_to_10/TPEX_SINGLE_DAY_PRECAPTURED_BACKFILL_2026_09_18.md)。
 
 ### 2026-10-08 Financial float boundary governance history
 
@@ -745,7 +745,7 @@ Month 3 closure audit 與 8 份實作步驟全完成、各有 implementation com
 <a id="2026-10-09-backtest-chart-plan"></a>
 ## 2026-10-09 回測 fast renderer 歷史 plan
 
-- [2026-05-19 Optimize UI Qt Charts plan 原文](superpowers/plans/2026-05-19-optimize-ui-qt-charts.md) 已移至 Archive；[原路徑](../superpowers/plans/2026-05-19-optimize-ui-qt-charts.md)保留相容導引。原計畫 13 個實作／驗證核取項目均未勾，不將程式或測試存在解讀為所有步驟、人工操作或視覺驗收已完成。
+- [2026-05-19 Optimize UI Qt Charts plan 原文](superpowers/plans/2026-05-19-optimize-ui-qt-charts.md) 已移至 Archive；`docs/superpowers/plans/2026-05-19-optimize-ui-qt-charts.md`在目前 vault 缺件，封存原件可從前述連結查閱。原計畫 13 個實作／驗證核取項目均未勾，不將程式或測試存在解讀為所有步驟、人工操作或視覺驗收已完成。
 - 回測結果圖的 B-038 仍依 [Full App QA Coverage Mapping](../06_qa/FULL_APP_HEALTHCHECK_COVERAGE_MAPPING_2026_06_24.md) 標示「已修正待驗證」，視覺 pixel QA 尚待完成。[UX07](../06_qa/UX07_CHART_FEASIBILITY_20261005.md) 為可行性調查；[UX08](../06_qa/UX08_NATIVE_CHART_CONTRACT_20261005.md) 是個股原生圖表契約，兩者都不取代 B-038 回測圖表驗收。
 - 目前操作看 [Application Manual](../07_guides/APPLICATION_MANUAL.md)，目前狀態與優先序看 [Project Snapshot](../00_core/PROJECT_SNAPSHOT.md)。原件 bytes／SHA、引用稽核與效力界線見 [Coverage History Entry 144](DOC_COVERAGE_HISTORY_2026.md#coverage-entry-144)；原路徑與封存位置也列於 [plan/spec manifest](SUPERPOWERS_PLAN_SPEC_ARCHIVE_MANIFEST_20261006.md)。
 
@@ -770,7 +770,7 @@ Month 3 closure audit 與 8 份實作步驟全完成、各有 implementation com
 <a id="2026-10-09-recommendation-portfolio-optimization-plan-spec"></a>
 ## 2026-10-09 Recommendation Portfolio Optimization 歷史 plan/spec
 
-- [舊 plan 路徑導引](../superpowers/plans/2026-05-26-recommendation-portfolio-optimization.md)與[舊 spec 路徑導引](../superpowers/specs/2026-05-26-recommendation-portfolio-optimization-design.md)保留相容入口；逐位元組原文分別在 [plan](superpowers/plans/2026-05-26-recommendation-portfolio-optimization.md) 與 [spec](superpowers/specs/2026-05-26-recommendation-portfolio-optimization-design.md)。
+- `docs/superpowers/plans/2026-05-26-recommendation-portfolio-optimization.md`與`docs/superpowers/specs/2026-05-26-recommendation-portfolio-optimization-design.md`在目前 vault 缺件，逐位元組原文分別在 [plan](superpowers/plans/2026-05-26-recommendation-portfolio-optimization.md) 與 [spec](superpowers/specs/2026-05-26-recommendation-portfolio-optimization-design.md)。
 - 原 plan checklist 為 0/38。`RecommendationPortfolioOptimizerService` 與一個參數排序單元測試存在，但這只證明有一段程式與有限測試，不代表原計畫、使用者流程或真實大型搜尋全部驗收；Full App B-027 仍需確認，真實大型搜尋限人工。此歷史提案不構成目前待辦或交易依據。
 - 目前方向與狀態回到 [Project Snapshot](../00_core/PROJECT_SNAPSHOT.md) 及 [6M Gate 4](../00_core/ROADMAP_6M_ENGINEERING.md#8-gate-4portfolio-coach-v1)；操作與推薦組合回測能力看 [Backtest Lab 功能文件](../02_features/BACKTEST_LAB_FEATURES.md)，QA 範圍看 [Full App coverage mapping](../06_qa/FULL_APP_HEALTHCHECK_COVERAGE_MAPPING_2026_06_24.md)。逐檔 bytes／SHA、引用核對與效力見 [Coverage History Entry 165](DOC_COVERAGE_HISTORY_2026.md#coverage-entry-165)。
 

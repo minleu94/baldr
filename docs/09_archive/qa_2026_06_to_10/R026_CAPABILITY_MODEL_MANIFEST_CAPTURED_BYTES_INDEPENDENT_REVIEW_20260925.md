@@ -58,4 +58,4 @@ A→B→A 或最後一次檢查後的變更；此 slice 不提供 pointer／cand
 
 ## 後續狀態補記（2026-10-10）
 
-上列全域狀態是本複核的 2026-09-25 checkpoint。後續 [R026 implementation report](../01_architecture/target_architecture_2026_09_22/REFACTOR_REPORTS/R026_IMPLEMENTATION_REPORT.md) 記錄正常 `RecommendationService` NP1／NP2 supported caller/profile 的 `TMP-ML-01` 遷移條件已 `CLOSED`；[R031 final closeout](R031_FINAL_REFACTOR_CLOSEOUT_20260925.md) 另記 2026-09-27 的 R028 scoped migration acceptance。這些更新不擴大本 manifest slice 的 bounded acceptance，也不表示 R026 全部 source evidence 或所有 runtime profiles 已完成。
+上列全域狀態是本複核的 2026-09-25 checkpoint。後續 [R026 implementation report](../../01_architecture/target_architecture_2026_09_22/REFACTOR_REPORTS/R026_IMPLEMENTATION_REPORT.md) 記錄正常 `RecommendationService` NP1／NP2 supported caller/profile 的 `TMP-ML-01` 遷移條件已 `CLOSED`；[R031 final closeout](../../06_qa/R031_FINAL_REFACTOR_CLOSEOUT_20260925.md) 另記 2026-09-27 的 R028 scoped migration acceptance。這些更新不擴大本 manifest slice 的 bounded acceptance，也不表示 R026 全部 source evidence 或所有 runtime profiles 已完成。

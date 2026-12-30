@@ -4,7 +4,7 @@
 
 年度 raw／Outcome Direct／B 數值來源、CORE19 訓練保存、新 Python process 推論及原 Legacy Pipeline→Bank 研究接續，已由 root 第三階段受控 readback 接受。最新模型 manifest 位於 `output/ml_research/integration_20261002/current_restated_core19_phase3_20261003T064855260194Z/`，SHA `f4f8b70f2da3515089007698c44497ca32fa7b56258cec8880e62e8aa6fe2e2b`；整體 ML acceptance receipt `output/qa/integration_20261002/ml_validation/root_phase3_ml_acceptance_20261003T070413001284Z.json` SHA `007d245a4228d9f260ef3e4fd39373ce3eb4c62dac8129e88e29f33f2f8afc9f`。root 驗證 16 個 code pins、12 項真實 evidence、13 項語意檢查、兩個 cold process、Legacy→Bank sidecar、四筆成熟歷史成本 Decimal 重算與 55 個 protected formal／V2 檔未變。raw task 於 `07:04:44.515124Z` 恢復 Enabled=true／Ready，XML 回到暫停前 SHA；沒有手動重跑正式 raw。
 
-研究模式仍是 current-restated／non-PIT、production alpha 0、allocation teacher blocked；沒有 promotion、正式 pointer 切換、formal credit 或投資效果驗收。第三階段 UI 與 native Windows 操作仍待 root 最終驗收；本文件的現行狀態不代表整個產品驗收完成。受控輸入、時鐘、成本和使用限制見[整合修復紀錄](INTEGRATION_REPAIR_ACCEPTANCE_20261002.md)與[手冊7.0.1](../07_guides/APPLICATION_MANUAL.md)。
+研究模式仍是 current-restated／non-PIT、production alpha 0、allocation teacher blocked；沒有 promotion、正式 pointer 切換、formal credit 或投資效果驗收。第三階段 UI 與 native Windows 操作仍待 root 最終驗收；本文件的現行狀態不代表整個產品驗收完成。受控輸入、時鐘、成本和使用限制見[整合修復紀錄](../../06_qa/INTEGRATION_REPAIR_ACCEPTANCE_20261002.md)與[手冊7.0.1](../../07_guides/APPLICATION_MANUAL.md)。
 
 ## 歷史：2026-10-03 第二階段中間驗收檢查點
 
@@ -14,7 +14,7 @@
 
 當時Direct結果：root以新凍結source-id／80bp契約版本真建置與公開讀回，1,796股票rows／49來源features、6,709 labels逐筆通過獨立原價Decimal重算；905個benchmark事件位置、8個實際125以上train／63test／60purge／5embargo folds已核實。受控producer PID3616於`03:21:47Z` exit0，consumer於`03:23:16Z`接受，20 producer pins與16 consumer pins前後相同。此段只記錄當時的Direct checkpoint；後續 CORE19／fit／save／新 PID reload／infer、Legacy／Bank與raw task恢復狀態以上方 2026-10-03 摘要為準，不以舊時間點描述現況。
 
-目前狀態依 [整合修復紀錄](INTEGRATION_REPAIR_ACCEPTANCE_20261002.md)。root 已完整讀兩份 Sol High 報告並分派 Luna 修復；原 18 tests 兩次獨立重跑均通過，但沒有模型 fit／save／load／infer。A fixture 沒有修訂 receipt（`source_revision_gate=null`），B consumer 只保存 value_count 索引而丟失實際數值。另已確證 invalid custody 放行、假 fold 標籤跨越 test、Windows 正式根隔離、scale 分母／exponent、compact 日期零列、收據過早與研究續跑接線等 bug。下方原「完整貫通」主張已被修正，不能當現行完成證據。
+目前狀態依 [整合修復紀錄](../../06_qa/INTEGRATION_REPAIR_ACCEPTANCE_20261002.md)。root 已完整讀兩份 Sol High 報告並分派 Luna 修復；原 18 tests 兩次獨立重跑均通過，但沒有模型 fit／save／load／infer。A fixture 沒有修訂 receipt（`source_revision_gate=null`），B consumer 只保存 value_count 索引而丟失實際數值。另已確證 invalid custody 放行、假 fold 標籤跨越 test、Windows 正式根隔離、scale 分母／exponent、compact 日期零列、收據過早與研究續跑接線等 bug。下方原「完整貫通」主張已被修正，不能當現行完成證據。
 
 root 已實際建立真來源的單一 query_only transaction／SQLite backup 一致副本，核對 quick_check、四表 counts、原 DB 與 34 個 namespace 檔案 before／after hashes。`01:44:40Z` 已再以真實原 DB、同一副本與四 namespace strict validator 通過 current-restated context，completed pending／final 配對及 27 個同次實體 dependency roles（19 個外部來源檔）有效。快照觀測為 `00:23:25.887429Z`，完整來源驗證完成為 `01:44:40.304301Z`；後續 raw／fit 必須使用真正較晚的完成／訓練截點，不授 historical PIT／formal source acceptance。Formal 16 個 pointer／manifest 與 active V2 全 39 檔 before pins 已保存，真研究 run 完成後還須 after 校驗。
 
@@ -30,7 +30,7 @@ UTC 10/3 `01:15:57Z` root 已以生產 B CLI 完成真 10/2 source-row projectio
 
 ## 歷史：2026-10-01 初始結論
 
-本輪已完成三項分開的工程結果：既有 runner 可在 core freshness proof 後、Formal revision hold 前保存雙市場 prospective source custody；另以既存 2026-09-30 source candidate 完成一次獨立 no-write preflight 與單日 raw-row research projection；每日 projection hook 已接到 runner／`.cmd`，並通過 46 passed／1 skipped focused route、py_compile 與 scoped mypy。Hook route 使用 stub projector，wrapper 行為以短暫複製 wrapper+fake child 驗證三種旗標及原樣傳回 child exit code；沒有執行正式 wrapper 或自然 Task，故 10/1 下一次 05:05 natural projection receipt 仍待驗，受控 CLI projection 不替代 hook 收據。所有結果都不解除 revision cutoff，也沒有 source-unit acceptance、historical PIT、formal OOS 或 formal credit。Projection 的來源、rows、readback、測試與失敗收據見[單日投影 QA](SCHEDULER_ML_DAILY_SOURCE_ROW_PROJECTION_20261001.md)與[hook QA](SCHEDULER_ML_DAILY_SOURCE_ROW_HOOK_20261001.md)。
+本輪已完成三項分開的工程結果：既有 runner 可在 core freshness proof 後、Formal revision hold 前保存雙市場 prospective source custody；另以既存 2026-09-30 source candidate 完成一次獨立 no-write preflight 與單日 raw-row research projection；每日 projection hook 已接到 runner／`.cmd`，並通過 46 passed／1 skipped focused route、py_compile 與 scoped mypy。Hook route 使用 stub projector，wrapper 行為以短暫複製 wrapper+fake child 驗證三種旗標及原樣傳回 child exit code；沒有執行正式 wrapper 或自然 Task，故 10/1 下一次 05:05 natural projection receipt 仍待驗，受控 CLI projection 不替代 hook 收據。所有結果都不解除 revision cutoff，也沒有 source-unit acceptance、historical PIT、formal OOS 或 formal credit。Projection 的來源、rows、readback、測試與失敗收據見[單日投影 QA](../../06_qa/SCHEDULER_ML_DAILY_SOURCE_ROW_PROJECTION_20261001.md)與[hook QA](../../06_qa/SCHEDULER_ML_DAILY_SOURCE_ROW_HOOK_20261001.md)。
 
 正式年 shard exporter `data_module/ml_pit_year_shard_exporter.py::PITYearShardExporter` 與 CLI `scripts/build_ml_pit_year_shards.py` 已存在；另有固定來源、hash-pinned 的 V3 **research candidate** 命令。缺口不是 exporter 不存在，而是未支援任意新市場 revision 的 revision-aware research mode。既有 Direct/OOC raw-manifest contract 不接受本輪 daily source-row research schema，也沒有隔離 candidate 的 exact-pin 消費與 release revalidation。正式 blocker 因而包含 raw research mode 與 Direct/OOC research adapter/pin engineering；不能描述成僅待 owner 確認或自然成熟。每輪 natural sample、shadow horizons、source acceptance 與正式寫入確認仍是不同 gate。
 
@@ -65,21 +65,21 @@ V3／Direct/OOC command 與 source profile 盤點為唯讀；另外已在受控 
   --custody-dir <new-isolated-custody-output>
 ```
 
-當前 validator 並非通用：它 pin 固定的 2026-09-23 run02 `source.sqlite`／`source.json`、正式 DB 路徑、market capture 與 validator code hashes（見 [candidate source constants](../../data_module/ml_restatement_research_candidate_source.py#L28)、[exact path/hash checks](../../data_module/ml_restatement_research_candidate_source.py#L442)、[profile flags and pins](../../data_module/ml_restatement_research_candidate_source.py#L526)）。V3 manifest 還要求 `research_only=true`、`formal_historical_PIT=false`、`formal_oos=false`、`promotion_eligible=false`；建置前後都重新驗 source/profile hashes（見 [V3 validator](../../data_module/ml_restatement_research_dataset_v3.py#L84)、[V3 build readback](../../data_module/ml_restatement_research_dataset_v3.py#L243)）。所以這可供目前指定來源的研究 candidate 使用，不是將未來 DB revision 泛化為 Formal 的命令；本輪未執行。
+當前 validator 並非通用：它 pin 固定的 2026-09-23 run02 `source.sqlite`／`source.json`、正式 DB 路徑、market capture 與 validator code hashes（見 [candidate source constants](../../../data_module/ml_restatement_research_candidate_source.py#L28)、[exact path/hash checks](../../../data_module/ml_restatement_research_candidate_source.py#L442)、[profile flags and pins](../../../data_module/ml_restatement_research_candidate_source.py#L526)）。V3 manifest 還要求 `research_only=true`、`formal_historical_PIT=false`、`formal_oos=false`、`promotion_eligible=false`；建置前後都重新驗 source/profile hashes（見 [V3 validator](../../../data_module/ml_restatement_research_dataset_v3.py#L84)、[V3 build readback](../../../data_module/ml_restatement_research_dataset_v3.py#L243)）。所以這可供目前指定來源的研究 candidate 使用，不是將未來 DB revision 泛化為 Formal 的命令；本輪未執行。
 
 Existing profile 是可信任資料完整性／hash pin evidence，不是 owner 採納：其欄位和固定驗證範圍沒有 source-owner acceptance。它有檢查 DB revision receipts、來源 snapshot、官方 market capture 與 validator bytes，卻明確保留研究限制。
 
 ### Direct/OOC 的既有入口
 
-- `scripts/scheduled/run_ml_direct_chain_maintenance.py --preflight-only` 可解析目前 release inputs 與容量，停在 launch／lock 前；但 `_resolve_inputs()` 固定從 `release_v4` 的最新 raw dataset pointer 取 manifest（[resolver](../../scripts/scheduled/run_ml_direct_chain_maintenance.py#L357)）。它是現有 release 的預檢，不會產生 candidate raw dataset，也沒有接收 arbitrary candidate root 的 option。本輪未執行；preflight 會寫 operational status。
-- `scripts/maintain_ml_direct_v3_refresh_chain.py` 接受 explicit `--raw-manifest`、store/training/output roots、database 和 `training-as-of`（[parser](../../scripts/maintain_ml_direct_v3_refresh_chain.py#L118)），是 Direct/OOC heavy chain。它消費既有 raw-manifest contract，沒有接受單日 source-row research schema 或 owner source acceptance 的輸入；不是 revision-aware raw builder。
-- Standalone `scripts/build_portfolio_ml_direct_numeric_store.py` 與 `scripts/build_portfolio_ml_ooc_from_raw.py` 也接受 `--raw-manifest` 和明確 output path（[Direct CLI](../../scripts/build_portfolio_ml_direct_numeric_store.py#L33)、[OOC CLI](../../scripts/build_portfolio_ml_ooc_from_raw.py#L33)），能做既有 contract 的後續 Direct/OOC stage，但不是底層 revision-aware raw build。新單日 research projection schema 不符合目前這些 consumer 的 raw manifest contract，不可直接接入或宣稱相容；須先建立新的 research manifest／adapter 與明確的 source/revision pins，再做隔離 consumption QA。既有產物 `formal_oos_allowed=false` 的邊界不變。
+- `scripts/scheduled/run_ml_direct_chain_maintenance.py --preflight-only` 可解析目前 release inputs 與容量，停在 launch／lock 前；但 `_resolve_inputs()` 固定從 `release_v4` 的最新 raw dataset pointer 取 manifest（[resolver](../../../scripts/scheduled/run_ml_direct_chain_maintenance.py#L357)）。它是現有 release 的預檢，不會產生 candidate raw dataset，也沒有接收 arbitrary candidate root 的 option。本輪未執行；preflight 會寫 operational status。
+- `scripts/maintain_ml_direct_v3_refresh_chain.py` 接受 explicit `--raw-manifest`、store/training/output roots、database 和 `training-as-of`（[parser](../../../scripts/maintain_ml_direct_v3_refresh_chain.py#L118)），是 Direct/OOC heavy chain。它消費既有 raw-manifest contract，沒有接受單日 source-row research schema 或 owner source acceptance 的輸入；不是 revision-aware raw builder。
+- Standalone `scripts/build_portfolio_ml_direct_numeric_store.py` 與 `scripts/build_portfolio_ml_ooc_from_raw.py` 也接受 `--raw-manifest` 和明確 output path（[Direct CLI](../../../scripts/build_portfolio_ml_direct_numeric_store.py#L33)、[OOC CLI](../../../scripts/build_portfolio_ml_ooc_from_raw.py#L33)），能做既有 contract 的後續 Direct/OOC stage，但不是底層 revision-aware raw build。新單日 research projection schema 不符合目前這些 consumer 的 raw manifest contract，不可直接接入或宣稱相容；須先建立新的 research manifest／adapter 與明確的 source/revision pins，再做隔離 consumption QA。既有產物 `formal_oos_allowed=false` 的邊界不變。
 
-source revision fail-closed gate 位於 `formal_market_revision.collect_market_revision_evidence()`：驗證真實 revision 狀態並依 decision cutoff 拒絕歷史 PIT；單純讀取／改寫 status、增加 candidate 或直接重跑舊 wrapper 都不解此 guard（[gate](../../data_module/formal_market_revision.py#L324)）。
+source revision fail-closed gate 位於 `formal_market_revision.collect_market_revision_evidence()`：驗證真實 revision 狀態並依 decision cutoff 拒絕歷史 PIT；單純讀取／改寫 status、增加 candidate 或直接重跑舊 wrapper 都不解此 guard（[gate](../../../data_module/formal_market_revision.py#L324)）。
 
 ## 已完成的單日來源列投影與仍缺工程
 
-`data_module/ml_daily_source_row_research_projection.py` 與 `scripts/project_ml_daily_source_rows.py` 只接受經驗證的單日 prospective source candidate，產生來源列 representation，不計算 features、labels、returns 或 unit conversion。受控實際結果及 raw／receipt／manifest／rows hash 見[單日投影 QA](SCHEDULER_ML_DAILY_SOURCE_ROW_PROJECTION_20261001.md)。它不是完整日期範圍／歷史 shards 的 general builder；candidate flags 保持 research-only，`unit_claimed=false`、`market_revision_cutoff_policy_evaluated=false`、`direct_ooc_compatible=false`。每日 hook 已接到 runner／wrapper並通過 focused route；未跑真實 runner或natural Task，不能用單日 CLI 的成功替 hook 日常收據。CLI 預設 no-write，`--write-candidate` 才寫固定 QA 子樹；hook 的 per-run terminal 與 nested status contract 見[hook QA](SCHEDULER_ML_DAILY_SOURCE_ROW_HOOK_20261001.md)。
+`data_module/ml_daily_source_row_research_projection.py` 與 `scripts/project_ml_daily_source_rows.py` 只接受經驗證的單日 prospective source candidate，產生來源列 representation，不計算 features、labels、returns 或 unit conversion。受控實際結果及 raw／receipt／manifest／rows hash 見[單日投影 QA](../../06_qa/SCHEDULER_ML_DAILY_SOURCE_ROW_PROJECTION_20261001.md)。它不是完整日期範圍／歷史 shards 的 general builder；candidate flags 保持 research-only，`unit_claimed=false`、`market_revision_cutoff_policy_evaluated=false`、`direct_ooc_compatible=false`。每日 hook 已接到 runner／wrapper並通過 focused route；未跑真實 runner或natural Task，不能用單日 CLI 的成功替 hook 日常收據。CLI 預設 no-write，`--write-candidate` 才寫固定 QA 子樹；hook 的 per-run terminal 與 nested status contract 見[hook QA](../../06_qa/SCHEDULER_ML_DAILY_SOURCE_ROW_HOOK_20261001.md)。
 
 ## Gemini 2026-10-01 交接主張（獨立驗收已修正）
 
@@ -103,7 +103,7 @@ source revision fail-closed gate 位於 `formal_market_revision.collect_market_r
 
 ## 原 synthetic 測試範圍與限制
 
-原 [`tests/test_ml_research_end_to_end_pipeline.py`](../../tests/test_ml_research_end_to_end_pipeline.py) 與兩組單元測試合計 18 passed。它們涵蓋 synthetic 建置及 receipt 存在，沒有模型訓練、重新載入、推論；不能證明真實修訂來源或全市場效果。
+原 [`tests/test_ml_research_end_to_end_pipeline.py`](../../../tests/test_ml_research_end_to_end_pipeline.py) 與兩組單元測試合計 18 passed。它們涵蓋 synthetic 建置及 receipt 存在，沒有模型訓練、重新載入、推論；不能證明真實修訂來源或全市場效果。
 
 ### 路徑 A：修訂感知年度 Shards -> Direct Numeric Store -> Raw-to-OOC 全鏈貫通
 - **實際 fixture**：沒有建立修訂 receipt，`source_revision_gate=null`。原文「含 2026-09-23 修訂」並非該測試證據。

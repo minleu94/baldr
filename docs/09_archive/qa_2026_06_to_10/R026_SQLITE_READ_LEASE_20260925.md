@@ -67,4 +67,4 @@ R015 使用兩個 fresh TEMP 根執行彼此獨立、內容有重疊的三檔路
 
 ## 後續 service 接線補記（2026-09-25）
 
-上段「lease 尚未接入 service」記錄 provider-only 複核時點；後續 [live calibration SQLite lease wiring receipt](R026_LIVE_CALIBRATION_SQLITE_LEASE_WIRING_20260925.md) 記錄單次 provider `load()` lease 已接入 live recommendation calibration，並僅接受該 bounded service slice。這不擴大 provider-only receipt 的驗證範圍，也不證明跨資源原子性、durable generation、ABA 排除、historical replay 多次呼叫同版本或整體 R026 完成。
+上段「lease 尚未接入 service」記錄 provider-only 複核時點；後續 [live calibration SQLite lease wiring receipt](../../06_qa/R026_LIVE_CALIBRATION_SQLITE_LEASE_WIRING_20260925.md) 記錄單次 provider `load()` lease 已接入 live recommendation calibration，並僅接受該 bounded service slice。這不擴大 provider-only receipt 的驗證範圍，也不證明跨資源原子性、durable generation、ABA 排除、historical replay 多次呼叫同版本或整體 R026 完成。

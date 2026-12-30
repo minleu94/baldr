@@ -4,7 +4,7 @@
 
 本次只補驗個人 V2 候選在 RecommendationService 真呼叫路徑中的三種工程負控：非有限機率輸出、訓練來源切片改變、模型 artifact bytes 損壞。測試使用 `tmp_path` 建立的隔離 SQLite、候選與 policy；沒有讀寫正式 `D:` 資料、既有 `pc-fit-v7` 候選、M10 workspace、global pointer 或 promotion receipt。這是 fixture-based fail-closed caller regression，不是正式來源 PIT 或自然效果證據。
 
-既有真候選結果另見 [個人產品交付 QA](PERSONAL_DAILY_PRODUCT_DELIVERY_20261006.md)：新候選可在明示的 user-declared research-only V2 下影響校準機率、保存並讀回；未改推薦排序。16 筆 holdout Brier 為 2730 bp，固定 50% null benchmark 為 2500 bp，差 230 bp，表現較差；這是應揭露的效果提示，不是個人採用的工程封鎖。After-cost 機率仍 unavailable/null。個人 outcome read model 為 `completed_with_pending`，3 列 pending、成熟 0；沒有自然績效或 global promotion credit。
+既有真候選結果另見 [個人產品交付 QA](../../06_qa/PERSONAL_DAILY_PRODUCT_DELIVERY_20261006.md)：新候選可在明示的 user-declared research-only V2 下影響校準機率、保存並讀回；未改推薦排序。16 筆 holdout Brier 為 2730 bp，固定 50% null benchmark 為 2500 bp，差 230 bp，表現較差；這是應揭露的效果提示，不是個人採用的工程封鎖。After-cost 機率仍 unavailable/null。個人 outcome read model 為 `completed_with_pending`，3 列 pending、成熟 0；沒有自然績效或 global promotion credit。
 
 ## 三種 fail-closed 負控
 

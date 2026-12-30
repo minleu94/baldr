@@ -110,4 +110,4 @@ $env:OUTPUT_ROOT='C:\t\r26s5a_final_e35cd51d\output'
 
 ## 後續 supported handoff 狀態（2026-10-10）
 
-上列 `TMP-ML-01` 是 2026-09-25 source-evidence checkpoint。依 [R026 implementation report](../01_architecture/target_architecture_2026_09_22/REFACTOR_REPORTS/R026_IMPLEMENTATION_REPORT.md) 與 [R031 final closeout](R031_FINAL_REFACTOR_CLOSEOUT_20260925.md)，正常 `RecommendationService` NP1／NP2 supported caller/profile 的遷移條件後續已 `CLOSED`；本 excluded daily-price slice 的範圍與跨檔、ABA 限制不變，R026 其餘來源證據仍未全部完成。
+上列 `TMP-ML-01` 是 2026-09-25 source-evidence checkpoint。依 [R026 implementation report](../../01_architecture/target_architecture_2026_09_22/REFACTOR_REPORTS/R026_IMPLEMENTATION_REPORT.md) 與 [R031 final closeout](../../06_qa/R031_FINAL_REFACTOR_CLOSEOUT_20260925.md)，正常 `RecommendationService` NP1／NP2 supported caller/profile 的遷移條件後續已 `CLOSED`；本 excluded daily-price slice 的範圍與跨檔、ABA 限制不變，R026 其餘來源證據仍未全部完成。

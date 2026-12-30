@@ -25,10 +25,10 @@ hash、fit artifact 與 training lineage，沒有用 future label 或 no-op veri
 
 ## 執行結果
 
-- C-owned daily-loop bounded slice：**25 passed / 2 deselected**（A 接手的 active monitor 與 daily-main 函式），1 個 pytest cache permission warning；原始輸出：[daily_owned_final.txt](../../output/qa/natural_session_binding_20260918/daily_owned_final.txt)。
-- focused resolver + producer integration：**11 passed**；原始輸出：[focused_pytest.txt](../../output/qa/natural_session_binding_20260918/focused_pytest.txt)。
-- 核心合併驗證（含 A daily-main、B cost 29 cases、resolver 11 cases、wrapper 與 source-contract coverage）：**168 passed**；原始輸出：[core_combined_final.txt](../../output/qa/natural_session_binding_20260918/core_combined_final.txt)。這是合併 suite 的總數，不能再把 component count 加回去。
-- standalone natural CLI 真實 provider fixture：**3 passed**（strict resolver/source positive、missing calendar、historical evaluation-date mismatch）；原始輸出：[natural_outcomes_cli.txt](../../output/qa/natural_session_binding_20260918/natural_outcomes_cli.txt)。核心與 CLI 合計為 **171 passed**，兩者測試檔不重複。
+- C-owned daily-loop bounded slice：**25 passed / 2 deselected**（A 接手的 active monitor 與 daily-main 函式），1 個 pytest cache permission warning；原始輸出：[daily_owned_final.txt](../../../output/qa/natural_session_binding_20260918/daily_owned_final.txt)。
+- focused resolver + producer integration：**11 passed**；原始輸出：[focused_pytest.txt](../../../output/qa/natural_session_binding_20260918/focused_pytest.txt)。
+- 核心合併驗證（含 A daily-main、B cost 29 cases、resolver 11 cases、wrapper 與 source-contract coverage）：**168 passed**；原始輸出：[core_combined_final.txt](../../../output/qa/natural_session_binding_20260918/core_combined_final.txt)。這是合併 suite 的總數，不能再把 component count 加回去。
+- standalone natural CLI 真實 provider fixture：**3 passed**（strict resolver/source positive、missing calendar、historical evaluation-date mismatch）；原始輸出：[natural_outcomes_cli.txt](../../../output/qa/natural_session_binding_20260918/natural_outcomes_cli.txt)。核心與 CLI 合計為 **171 passed**，兩者測試檔不重複。
 - 2026-09-18 原排程 EOD research capture 的 bounded readback（觀測時間
   2026-09-18T12:26:13Z）為 status=`passed`／receipt=`complete`；run_id
   `20260918T122502797364Z-414cfa43c1b0`，兩個 child returncode=0、events
@@ -36,13 +36,13 @@ hash、fit artifact 與 training lineage，沒有用 future label 或 no-op veri
   sections_missing=[]。quality 為 degraded=1080、estimated=3、observed=15、warnings=702；
   receipt SHA-256=`95bc1d0addebe391e06be5b4a0b6353beca4c385ea493d7611c8dd8605cf2533`。
   這是 research-only capture、`natural_authority=false`，audit 未觸發 scheduler 或正式
-  source 寫入；原始檔：[readback_20260918T1226Z.json](../../output/qa/decision_evidence_capture_readback_20260918/readback_20260918T1226Z.json)。
-- fixture／daily test `py_compile`：exit 0；原始輸出：[py_compile_fixture.txt](../../output/qa/natural_session_binding_20260918/py_compile_fixture.txt)。
-- scoped mypy（natural service、calibration evidence、authority、projection、resolver）：`Success: no issues found in 5 source files`；原始輸出：[mypy_final.txt](../../output/qa/natural_session_binding_20260918/mypy_final.txt)。
-- scoped production mypy：核心 12 files `Success: no issues found`；原始輸出：[mypy_12_final.txt](../../output/qa/natural_session_binding_20260918/mypy_12_final.txt)。standalone CLI script 另以 explicit package bases 驗證 clean；原始輸出：[cli_mypy_final.txt](../../output/qa/natural_session_binding_20260918/cli_mypy_final.txt)。
-- CLI script／test `py_compile` exit 0；原始輸出：[cli_compile.txt](../../output/qa/natural_session_binding_20260918/cli_compile.txt)。
-- float／look-ahead quant guard exit 0；global ML shadow boundary 只讀檢查 518 files 時保留 4 項既有跨層 import residual，exit 1，沒有以本輪 allowlist 掩蓋；原始輸出：[quant_guard_final.txt](../../output/qa/natural_session_binding_20260918/quant_guard_final.txt)、[shadow_boundary_final.txt](../../output/qa/natural_session_binding_20260918/shadow_boundary_final.txt)。
-- 原始 affected baseline 的 73 tests 及早期 **60 passed / 13 failed** 只保留為修復前歷史基線；收集證據：[affected73_collect.txt](../../output/qa/natural_session_binding_20260918/affected73_collect.txt)。目前以 168 core + 3 standalone CLI 為準，不再把該歷史失敗描述成現況。
+  source 寫入；原始檔：[readback_20260918T1226Z.json](../../../output/qa/decision_evidence_capture_readback_20260918/readback_20260918T1226Z.json)。
+- fixture／daily test `py_compile`：exit 0；原始輸出：[py_compile_fixture.txt](../../../output/qa/natural_session_binding_20260918/py_compile_fixture.txt)。
+- scoped mypy（natural service、calibration evidence、authority、projection、resolver）：`Success: no issues found in 5 source files`；原始輸出：[mypy_final.txt](../../../output/qa/natural_session_binding_20260918/mypy_final.txt)。
+- scoped production mypy：核心 12 files `Success: no issues found`；原始輸出：[mypy_12_final.txt](../../../output/qa/natural_session_binding_20260918/mypy_12_final.txt)。standalone CLI script 另以 explicit package bases 驗證 clean；原始輸出：[cli_mypy_final.txt](../../../output/qa/natural_session_binding_20260918/cli_mypy_final.txt)。
+- CLI script／test `py_compile` exit 0；原始輸出：[cli_compile.txt](../../../output/qa/natural_session_binding_20260918/cli_compile.txt)。
+- float／look-ahead quant guard exit 0；global ML shadow boundary 只讀檢查 518 files 時保留 4 項既有跨層 import residual，exit 1，沒有以本輪 allowlist 掩蓋；原始輸出：[quant_guard_final.txt](../../../output/qa/natural_session_binding_20260918/quant_guard_final.txt)、[shadow_boundary_final.txt](../../../output/qa/natural_session_binding_20260918/shadow_boundary_final.txt)。
+- 原始 affected baseline 的 73 tests 及早期 **60 passed / 13 failed** 只保留為修復前歷史基線；收集證據：[affected73_collect.txt](../../../output/qa/natural_session_binding_20260918/affected73_collect.txt)。目前以 168 core + 3 standalone CLI 為準，不再把該歷史失敗描述成現況。
 - B 的 29 cost cases 與 11 resolver cases 已包含在核心 168 passed；compact／ISO `BETWEEN` 格式／長度限制、canonical bounded guard 與跨年等價 regression 均以 compact fixture 驗證，沒有以改成 ISO 繞過來源契約。
 
 ## 核心合併與 standalone CLI 驗證檔案清單

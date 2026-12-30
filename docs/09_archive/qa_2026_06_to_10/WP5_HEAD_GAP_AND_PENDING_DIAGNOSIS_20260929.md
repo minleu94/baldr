@@ -4,9 +4,9 @@
 
 ## 既有收據對目前程式的適用範圍
 
-9/28 final scoped route 收據 [`final_frozen_route_receipt.json`](../../output/qa/wp5_integration_route_current_20260928_01/final_frozen_route_short_temp_20260928_01/final_frozen_route_receipt.json) 標記的 HEAD 是 `fd76b4e8dbb59034f9da5d4ff36021220ee3cfd4`，結果為 **183 passed、2 skipped**。將收據所列 31 個 path 的 SHA-256 逐一與目前工作樹比對，**29 個相同**；只有 `docs/00_core/PROJECT_SNAPSHOT.md` 與 `docs/06_qa/WP5_CHECKPOINT_CURRENT_20260928.md` 因後續記錄而不同。故該受限路由的原始程式與測試 bytes 仍具可引用性，但不能轉稱目前 HEAD 已通過整套測試、正常交易日真鏈或前景 UI。
+9/28 final scoped route 收據 [`final_frozen_route_receipt.json`](../../../output/qa/wp5_integration_route_current_20260928_01/final_frozen_route_short_temp_20260928_01/final_frozen_route_receipt.json) 標記的 HEAD 是 `fd76b4e8dbb59034f9da5d4ff36021220ee3cfd4`，結果為 **183 passed、2 skipped**。將收據所列 31 個 path 的 SHA-256 逐一與目前工作樹比對，**29 個相同**；只有 `docs/00_core/PROJECT_SNAPSHOT.md` 與 `docs/06_qa/WP5_CHECKPOINT_CURRENT_20260928.md` 因後續記錄而不同。故該受限路由的原始程式與測試 bytes 仍具可引用性，但不能轉稱目前 HEAD 已通過整套測試、正常交易日真鏈或前景 UI。
 
-修補前 full-suite 收據 [`full_suite_receipt.json`](../../output/qa/wp5_integration_route_current_20260928_01/full_suite_receipt.json) 在 2026-09-28 19:46–20:16 UTC 自然結束：**274 failed、8,378 passed、17 skipped、13 errors**。它同樣來自 `fd76b4e8`，且在三項測試隔離修補之前；修補後未重跑 full suite。當次 runner 設定隔離 `PROFILE`／`DATA_ROOT`／`OUTPUT_ROOT`／`DB_PATH`、Qt offscreen 與 repo 短 basetemp，但未設定 `TEMP`／`TMP`。以下數字來自原始 [`full_suite_failure_buckets.json`](../../output/qa/wp5_integration_route_current_20260928_01/full_suite_failure_buckets.json) 的第一個錯誤訊息分類，**是症狀索引，不是 287 項的根因裁定**。
+修補前 full-suite 收據 [`full_suite_receipt.json`](../../../output/qa/wp5_integration_route_current_20260928_01/full_suite_receipt.json) 在 2026-09-28 19:46–20:16 UTC 自然結束：**274 failed、8,378 passed、17 skipped、13 errors**。它同樣來自 `fd76b4e8`，且在三項測試隔離修補之前；修補後未重跑 full suite。當次 runner 設定隔離 `PROFILE`／`DATA_ROOT`／`OUTPUT_ROOT`／`DB_PATH`、Qt offscreen 與 repo 短 basetemp，但未設定 `TEMP`／`TMP`。以下數字來自原始 [`full_suite_failure_buckets.json`](../../../output/qa/wp5_integration_route_current_20260928_01/full_suite_failure_buckets.json) 的第一個錯誤訊息分類，**是症狀索引，不是 287 項的根因裁定**。
 
 | 舊失敗／錯誤桶 | 數量 | 已核對例子與現在可下的結論 |
 | --- | ---: | --- |
@@ -22,7 +22,7 @@
 
 ## m11 的 19 筆 pending
 
-m11 capture [`ad981904…json`](../../output/qa/personal_daily_product_20261006/personal_research_ui/m11/output/_test/personal_prediction/captures/ad981904a1717affda64c1a787aa95c7602156344a67a6521dd0ff3c23b8ac28.json) 的 `decision_at` 是 2026-09-28 17:07:36 UTC（台北 9/29 01:07），`decision_date` 是 **2026-09-29**。Stage C 於 2026-09-28 17:13:55 UTC（台北 9/29 01:13）評估，摘要 [`6fbe8be5…json`](../../output/qa/s11/m11_20260928T1713Z/personal_natural_outcomes/runs/6fbe8be50f7bf20490a040a279d9265f09ccfef071c69e3defee21278d27b667.json) 是 **19 pending、0 matured、0 outcome artifact**。它只記 capture 層級 `personal_outcome_source_or_cost_incomplete`，沒有逐列缺件原因。
+m11 capture [`ad981904…json`](../../../output/qa/personal_daily_product_20261006/personal_research_ui/m11/output/_test/personal_prediction/captures/ad981904a1717affda64c1a787aa95c7602156344a67a6521dd0ff3c23b8ac28.json) 的 `decision_at` 是 2026-09-28 17:07:36 UTC（台北 9/29 01:07），`decision_date` 是 **2026-09-29**。Stage C 於 2026-09-28 17:13:55 UTC（台北 9/29 01:13）評估，摘要 [`6fbe8be5…json`](../../../output/qa/s11/m11_20260928T1713Z/personal_natural_outcomes/runs/6fbe8be50f7bf20490a040a279d9265f09ccfef071c69e3defee21278d27b667.json) 是 **19 pending、0 matured、0 outcome artifact**。它只記 capture 層級 `personal_outcome_source_or_cost_incomplete`，沒有逐列缺件原因。
 
 對同一隔離 QA DB 和年曆的唯讀 resolver probe 回傳 `missing_taiex_baseline_observation:2026-09-29`，沒有 endpoint 或 session dates。評估發生在決策日 01:13，當日收盤尚未發生；20 個交易日更未走完。年曆將 9/25、9/28 列為休市、9/29 列為預定開市；由 9/30 起算的第 20 個**計畫**交易日是 10/29，但本次收據未有 temporary-closure cache，不構成完整官方成熟日證明。resolver 在共同 session proof 前即退回 pending，尚未逐股檢查端點價與成本；因此不能把 capture 級合併 reason 解讀為「19 筆都只有時間待滿」。
 
@@ -95,7 +95,7 @@ Runtime API／fixture 桶後續重驗：舊 `test_task_loop_07_contract.py::test
 
 ## 2026-09-29 已驗證 QA snapshot seed（seed-only）
 
-後續以固定且由 repo ignore 排除的 QA snapshot 建立新 seed root：`output/qa/wp5_verified_snapshot_seed_20260929_01/`。成功收據為 [`bootstrap_receipt.json`](../../output/qa/wp5_verified_snapshot_seed_20260929_01/bootstrap_receipt.json)，11,406 bytes，建立時間為 2026-09-29 12:08:21 UTC；`status=database_seed_created`、`source_mode=verified_qa_snapshot`。來源 snapshot 的上游收據 SHA-256 為 `15e1f66f496865f55f97e6e76d1bb291cb1cb842d42d29ee42b7e8905f5b0e83`，receipt 記錄來源檔案複製前後 identity 相同。目的 working DB 為 3,827,728,384 bytes；全檔 SHA-256 讀回值為 `c99c497657ca4ef63c73e56151d135996e3f2144ec45f8bf4b053eecf8dc5d08`，SQLite `quick_check=ok`。本次 seed 複製的是已核驗 QA snapshot；receipt 記錄未直接開啟或 stat 正式 D 路徑。首次正式 D 備份中止目錄保持原狀，沒有以此方式重試。
+後續以固定且由 repo ignore 排除的 QA snapshot 建立新 seed root：`output/qa/wp5_verified_snapshot_seed_20260929_01/`。成功收據為 [`bootstrap_receipt.json`](../../../output/qa/wp5_verified_snapshot_seed_20260929_01/bootstrap_receipt.json)，11,406 bytes，建立時間為 2026-09-29 12:08:21 UTC；`status=database_seed_created`、`source_mode=verified_qa_snapshot`。來源 snapshot 的上游收據 SHA-256 為 `15e1f66f496865f55f97e6e76d1bb291cb1cb842d42d29ee42b7e8905f5b0e83`，receipt 記錄來源檔案複製前後 identity 相同。目的 working DB 為 3,827,728,384 bytes；全檔 SHA-256 讀回值為 `c99c497657ca4ef63c73e56151d135996e3f2144ec45f8bf4b053eecf8dc5d08`，SQLite `quick_check=ok`。本次 seed 複製的是已核驗 QA snapshot；receipt 記錄未直接開啟或 stat 正式 D 路徑。首次正式 D 備份中止目錄保持原狀，沒有以此方式重試。
 
 未來函數／日期檢查的範圍只涵蓋 receipt 所列四表 `daily_prices`、`technical_indicators`、`market_indices`、`industry_indices` 各自選定的 `日期` 欄：其最大日期均為 2026-09-24，不晚於 2026-09-28 日期上限。`daily_prices` 與 `technical_indicators` 的候選 `Date`（REAL）欄未解析或掃描；其他資料表的日期欄也未掃描。receipt 明確標示 `lookahead_self_check.status=partial`、`full_database_future_date_absence_established=false`，因此不能宣稱完整資料庫已排除未來日期，更不構成官方 PIT。這份 seed 的 `ready_for_daily_pipeline=false`、`daily_chain_preflight_complete=false`；官方 calendar cache、PIT sidecars 與外部 candidate DB path 未由 bootstrap 複製或完成 freshness／路徑 preflight。
 

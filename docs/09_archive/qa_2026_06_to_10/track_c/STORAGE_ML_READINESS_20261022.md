@@ -79,7 +79,7 @@ Direct／PIT／OOC列已包含於release_v4，不重複加總。其餘正式原�
 
 實作入口：`ml_module/historical_training_service.py`、`allocation_training_service.py`、`recommendation_calibration_training.py`、`dataset_manifest.py`、`model_artifact_loader.py`、`scripts/train_bounded_restated_research.py`。既有研究有 dataset／feature／label hash、fold 內前處理、成熟 cutoff、60 日 purge／5 日 embargo 及 OOF 防線；本線未逐筆重驗正式來源可得性，不能因此宣稱無 leakage。
 
-[Gate 7](../GATE_7_ML_SHADOW_ENGINEERING.md) 記錄的 11 symbols／22,093 rows／4 folds、426,624 base OOF／12,984 meta OOF 是日期化工程證據；ECE／Brier、PSI、獨立成本後 Formal OOS、bootstrap 超額下界、MDD／CVaR／turnover、coverage 與自然 shadow credit 未評估。沒有可接受的樣本量／不確定性／成本後增量效果可供判定正式模型值得重訓。舊 compact model hash `92668aa574967990fa560aef8a48e595296eb22f3fef2a4264cff08210d78b6d` 只作歷史參照，不當現行 registry 身分。
+[Gate 7](../../../06_qa/GATE_7_ML_SHADOW_ENGINEERING.md) 記錄的 11 symbols／22,093 rows／4 folds、426,624 base OOF／12,984 meta OOF 是日期化工程證據；ECE／Brier、PSI、獨立成本後 Formal OOS、bootstrap 超額下界、MDD／CVaR／turnover、coverage 與自然 shadow credit 未評估。沒有可接受的樣本量／不確定性／成本後增量效果可供判定正式模型值得重訓。舊 compact model hash `92668aa574967990fa560aef8a48e595296eb22f3fef2a4264cff08210d78b6d` 只作歷史參照，不當現行 registry 身分。
 
 目前小型manifest實讀到15個latest pointers，保存pointer raw SHA、目標raw SHA與選定metadata，未反序列化模型。OOC當前`allocation-ooc-868b7e805f5c03c65dc303e4`為`allocation-ooc-training.v5`，3,353,096列、62 features、41 folds；其canonical manifest hash為`314f29f16037572854d0561f08f52716c29ce6f1c848b68b46d1e6e9f729d118`，file-byte SHA為`f814e5b56180983f6bbed7e2334f9f58a709288b5fea992276b29356c904ef04`，兩種hash不得混用。
 
@@ -89,7 +89,7 @@ Direct／PIT／OOC列已包含於release_v4，不重複加總。其餘正式原�
 
 現行OOC的cross-fitted OOF診斷已量到ECE 2627 bp（門檻500）、Brier 3175 bp；未校準基線分別2576／2956，校準未改善。`oof_diagnostic_only=true`、`promotion_pass=false`、`production_eligible=false`；drift仍無post-freeze輸入。這些是manifest記錄的研究診斷，本線未重算，不是Formal OOS投資效果。七個blocker含20日自然shadow不足、classifier calibration未附模型、正式Rule歷史、PIT sector、cash-only ledger、成本後OOS比較及drift缺件；不應先重跑大型fit。
 
-日常狀態依 [B 的原收據](../BALDR_DAILY_OPERATIONS_RECOVERY_20261021.md)及10/22工作樹交付契約：copilot `passed_rule_only`、forward缺PIT archive、evidence blocked、authority skipped。新B契約`docs/03_data/BALDR_TRACK_B_DATA_READINESS_CONTRACT.md`（閱讀時WIP；file SHA `7c1a54bb484aa954e008f9953ee27c9e36949124e166d2b01078823d9c29041e`）已明定Source／Version／Time／Coverage／Quality／Execution／Consumer／Qualification；本線採用此交付要求，不另造資料資格。B記錄10/22 Raw PIT blocked_upstream、formal compatible=0，172個Forward更新仍有21缺價／56pending，不能視為已交付可訓練資料集；自然狀態與其修復由B核定，本線未獨立重驗原收據。
+日常狀態依 [B 的原收據](../../../06_qa/BALDR_DAILY_OPERATIONS_RECOVERY_20261021.md)及10/22工作樹交付契約：copilot `passed_rule_only`、forward缺PIT archive、evidence blocked、authority skipped。新B契約`docs/03_data/BALDR_TRACK_B_DATA_READINESS_CONTRACT.md`（閱讀時WIP；file SHA `7c1a54bb484aa954e008f9953ee27c9e36949124e166d2b01078823d9c29041e`）已明定Source／Version／Time／Coverage／Quality／Execution／Consumer／Qualification；本線採用此交付要求，不另造資料資格。B記錄10/22 Raw PIT blocked_upstream、formal compatible=0，172個Forward更新仍有21缺價／56pending，不能視為已交付可訓練資料集；自然狀態與其修復由B核定，本線未獨立重驗原收據。
 
 ### 具名重訓候選與成本界線
 

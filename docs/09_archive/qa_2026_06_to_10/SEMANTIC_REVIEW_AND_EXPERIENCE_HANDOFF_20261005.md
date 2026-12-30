@@ -6,43 +6,43 @@
 
 受影響測試 136 首輪通過＋1 項定向修正後通過（合計 137 個案例）；Workbench 85；更新頁 validator 25 通過／4 略過；mypy 783 檔；18 個 Python 檔語法與 quant guard 通過。 真實既有 D 來源的 2382 四模式，在程序 24368 保存至隔離清單，程序 26516 重開核對來源與返回；兩程序正常退出且 worker=0。17 個 feature/rank 原檔及 DB/WAL/SHM stat、原引擎／母體設定保持不變；未重跑既有真實來源 publisher／learner，未寫正式 DB／registry 或真實收藏。排名來源測試僅用三股小型 fixture DB 與隔離產物。
 
-其他原大盤／強弱 consumer 融合、完整 feature/method dictionary、正式合格母體／排程部署、長期 storage/growth 及其他 lifecycle crash 驗收仍是第一版工程。Backtest 18.62%／20% 未達保留。正式母體權威、official availability／歷史 membership／PIT，以及舊 Top/Bottom 口徑與 numeric score 暴露屬來源／方法版本決策。Native 鍵鼠／縮放／跨頁、完整 App startup 與 3–5 位真人驗收另待桌面時段；不把工程缺件稱為自然成熟。 詳見[本批限定 QA](UX18_RANK_BOOKMARK_SOURCE_VERSIONING_20261005.md)。原計畫 append-only；本地 commit/blob 核驗後交父層，不 push／清理／操控用戶視窗，未知 capture 與還原映射不動。以下較早紀錄只代表其版本當時狀態。
+其他原大盤／強弱 consumer 融合、完整 feature/method dictionary、正式合格母體／排程部署、長期 storage/growth 及其他 lifecycle crash 驗收仍是第一版工程。Backtest 18.62%／20% 未達保留。正式母體權威、official availability／歷史 membership／PIT，以及舊 Top/Bottom 口徑與 numeric score 暴露屬來源／方法版本決策。Native 鍵鼠／縮放／跨頁、完整 App startup 與 3–5 位真人驗收另待桌面時段；不把工程缺件稱為自然成熟。 詳見[本批限定 QA](../../06_qa/UX18_RANK_BOOKMARK_SOURCE_VERSIONING_20261005.md)。原計畫 append-only；本地 commit/blob 核驗後交父層，不 push／清理／操控用戶視窗，未知 capture 與還原映射不動。以下較早紀錄只代表其版本當時狀態。
 
 
 ## 2026-10-05 UX13／18共用盤勢最新限定交接
 
-基線 f07f298，具名 cohort Market→同快照名單→pinned個股閉環完成；原排名未提供明示unknown，僅排序原Decimal指標值，不做強弱／投資分數。partial缺件保完整分母與unknown，不假造下鑽列。45受影響tests／9重疊UI重驗、Workbench85、validator25／4skip、mypy777＋變更DailyView單檔、compile7／quant guard通過。真2382／1477／2026-10-05與隔離缺件／revision／schema拒絕恢復Native通過，12code pins與正式source stat穩定，worker0／程序退出；非全App／效能／真人驗收。6張Library IDs與逐項收據見[最新QA章](UX16_CURRENT_OBSERVED_SOURCE_CONTRACT_20261005.md)。
+基線 f07f298，具名 cohort Market→同快照名單→pinned個股閉環完成；原排名未提供明示unknown，僅排序原Decimal指標值，不做強弱／投資分數。partial缺件保完整分母與unknown，不假造下鑽列。45受影響tests／9重疊UI重驗、Workbench85、validator25／4skip、mypy777＋變更DailyView單檔、compile7／quant guard通過。真2382／1477／2026-10-05與隔離缺件／revision／schema拒絕恢復Native通過，12code pins與正式source stat穩定，worker0／程序退出；非全App／效能／真人驗收。6張Library IDs與逐項收據見[最新QA章](../../06_qa/UX16_CURRENT_OBSERVED_SOURCE_CONTRACT_20261005.md)。
 
 原計畫保留append-only，本地commit/blob核驗後停止，不push／全量producer／正式DBwrite／train／清理。整體UX13／18／19、stage2／3仍partial；原排名發布／其他consumer融合／完整母體與收藏等工程另包。Backtest18.62%<20%未達不改，PIT／自然ML／真人證據不偽造。未知paper檔／還原映射不動。
 
 
 ## 最新接續：UX18 固定研究方法契約（基線 c50cefcd）
 
-兩條既有 MA20／MA60 方法 metadata 綁 cache／manifest／逐股三態結果，錯方法／版本／參數／日期／hash 拒絕，舊 schema 僅明確更新重產；實際驗證與提交見 [QA 方法綁定新章](UX16_CURRENT_OBSERVED_SOURCE_CONTRACT_20261005.md) 及 Git。公式與用途不改，不授 alpha／勝率；原排名與市場共用 consumer 超出小改列下一包，UX18／19 與 stage2／3 仍 partial。
+兩條既有 MA20／MA60 方法 metadata 綁 cache／manifest／逐股三態結果，錯方法／版本／參數／日期／hash 拒絕，舊 schema 僅明確更新重產；實際驗證與提交見 [QA 方法綁定新章](../../06_qa/UX16_CURRENT_OBSERVED_SOURCE_CONTRACT_20261005.md) 及 Git。公式與用途不改，不授 alpha／勝率；原排名與市場共用 consumer 超出小改列下一包，UX18／19 與 stage2／3 仍 partial。
 
 Backtest18.62%／20%未達、歷史 PIT／自然 ML／真人驗收限制維持，不以外部等待遮蔽工程缺項。原計畫追加保留，未讀／動未知 paper 或還原映射，不 push／清理／訓練／全量回歸；本地提交與 blob 核驗後停止交父層。
 
 ## 最新接續：UX04／05 日常研究名單與同源個股（基線695797ec）
 
-本包承接有限UX18／19工程，把研究快照接到Recommendation實際入口與個股pinned讀回：既有兩條close／MA AND／OR、三態why／why-not、來源metadata經session完整保留，返回核對原manifest。repo專用研究區僅明確更新才bounded寫入；不改正式DB／排程，不升研究或離線候選為推薦。真實來源Native QTest與受控缺資料／revision場景分列，數字與提交以[QA新章](UX16_CURRENT_OBSERVED_SOURCE_CONTRACT_20261005.md)及Git為準。
+本包承接有限UX18／19工程，把研究快照接到Recommendation實際入口與個股pinned讀回：既有兩條close／MA AND／OR、三態why／why-not、來源metadata經session完整保留，返回核對原manifest。repo專用研究區僅明確更新才bounded寫入；不改正式DB／排程，不升研究或離線候選為推薦。真實來源Native QTest與受控缺資料／revision場景分列，數字與提交以[QA新章](../../06_qa/UX16_CURRENT_OBSERVED_SOURCE_CONTRACT_20261005.md)及Git為準。
 
 完整UX18／19／stage2／3仍待更多feature／method、全母體／原排名融合、其他consumer、正式排程／長期storage與跨process崩潰；Backtest18.62%／20%與自然PIT／ML限制不改。不重做舊ML、Frozen效能、Native1477或全量回歸，未授清理／security／push；paper與還原映射保留。
 
 ## 最新 UX19 有限研究閉環（基線3a975e3）
 
-本包新增隔離 bounded producer→verified repository→實際 StockReport consumer，重用 close／MA20／MA60 與既有有限 DTO，不新增方法或正式 writer。來源缺件停止發布，失效股才重投影，候選核驗後原子切換 latest。限定實跑／測試與來源 pins 見 [UX19 QA 新章](UX16_CURRENT_OBSERVED_SOURCE_CONTRACT_20261005.md)，原計畫只追加結果。
+本包新增隔離 bounded producer→verified repository→實際 StockReport consumer，重用 close／MA20／MA60 與既有有限 DTO，不新增方法或正式 writer。來源缺件停止發布，失效股才重投影，候選核驗後原子切換 latest。限定實跑／測試與來源 pins 見 [UX19 QA 新章](../../06_qa/UX16_CURRENT_OBSERVED_SOURCE_CONTRACT_20261005.md)，原計畫只追加結果。
 
 這不是完整 UX18／19 或階段2完成；其他 feature／method／consumer、選股融合、全母體排程與長期 storage 仍待，Backtest18.62%／20%與自然 PIT／ML 限制不改。已完成的語意審查、ML、Native 與效能不重做；paper、正式資料庫與還原映射未動。
 
 ## 最新優先：UX18 既有日特徵研究 consumer
 
-50f45ce後依原plan第8.7允許的partial research，完成close／MA20／MA60共用快照到個股read_report／研究理由／首屏的有限垂直切片。穩定identity、4筆有界cache、來源日期與末段有效OHLC必要暖機及三態均有定向證據；不重算指標／排名、不新策略或writer。首屏未知不再自行比較。歷史availability／calendar／PIT仍unknown／false；Backtest18.62%子gate不放寬，整階段依賴不改。完整UX18及UX19工程、UX04／05其他consumer和自然ML用途依賴分列於[原QA收據新章](UX16_CURRENT_OBSERVED_SOURCE_CONTRACT_20261005.md)。原plan append-only，本地commit／blob/status核驗後停止交父層；不重做既有ML／效能／1477，不清理／push或觸碰未知paper檔／還原映射。以下記錄保留其原版本。
+50f45ce後依原plan第8.7允許的partial research，完成close／MA20／MA60共用快照到個股read_report／研究理由／首屏的有限垂直切片。穩定identity、4筆有界cache、來源日期與末段有效OHLC必要暖機及三態均有定向證據；不重算指標／排名、不新策略或writer。首屏未知不再自行比較。歷史availability／calendar／PIT仍unknown／false；Backtest18.62%子gate不放寬，整階段依賴不改。完整UX18及UX19工程、UX04／05其他consumer和自然ML用途依賴分列於[原QA收據新章](../../06_qa/UX16_CURRENT_OBSERVED_SOURCE_CONTRACT_20261005.md)。原plan append-only，本地commit／blob/status核驗後停止交父層；不重做既有ML／效能／1477，不清理／push或觸碰未知paper檔／還原映射。以下記錄保留其原版本。
 
 ## 最新優先：UX16唯讀來源契約與UX02 Native中文
 
 dc14c080之後的有限包新增current-observed source contract／CLI、loader向後相容的時鐘投影與strict SQL。具名cutoff／cohort／來源版本／rowset hash核對可重讀研究資料；不生成特徵、正式snapshot或新方法。Root定向21passed、mypy3files、compile4檔、quant guard通過，9個UI blob同版沿用原UI gate；正式D2檔3日6列穩定，availability未知／cutoff-screened0，PIT與正式資格保持false。
 
-四用途Native中文已清楚無豆腐字：三頁受控fixture，個股明示hash的記錄唯讀DTO（2382／10-05／331.0／ML unavailable），不是此run即時DB／自然模型證據。四輪8個QA PID退出，前3失敗與來源限制保留。詳見[UX16／Native限定收據](UX16_CURRENT_OBSERVED_SOURCE_CONTRACT_20261005.md)。
+四用途Native中文已清楚無豆腐字：三頁受控fixture，個股明示hash的記錄唯讀DTO（2382／10-05／331.0／ML unavailable），不是此run即時DB／自然模型證據。四輪8個QA PID退出，前3失敗與來源限制保留。詳見[UX16／Native限定收據](../../06_qa/UX16_CURRENT_OBSERVED_SOURCE_CONTRACT_20261005.md)。
 
 保留唯一原plan／UX01→UX16/17→UX18/19依賴，stage1 Backtest18.62%／20%門檻未全部通過；下一包為具版本／單位／暖機的共用feature dictionary、增量等價與UX19 manifest／完整性／原子發布／容量前置，由父層裁定放行，不跳新方法。歷史產業／PIT、benchmark與availability未知不冒稱驗證，也不阻擋具名當期研究。沒有重訓／producer／全量回歸／1477／清理／push；unknown paper檔與隔離還原映射未動。本批commit/blob/status核驗後停止回報，舊節只作歷史。
 
@@ -218,7 +218,7 @@ Native 已有 1000×835 outer／125% 同版部分四用途／六分頁證據。1
 
 ## 2026-10-05 可恢復暫存整理已交付
 
-- 1251原白名單中879根同C盤隔離至C:/ta_iso_1005，642純pytest fixture、229空根、8mypy快取，108054檔、AllocationSize前後4,951,450,624bytes一致；不釋放檔案容量，未永久刪除／清空回收筒／改權限。r015 d/e/f成功，g/h/i保留；R20/R26 user Temp136空根成功，具QA引用的群組保留。372根保留，58引用根及19占用／權限未通過者均未動，精確理由／映射／還原步驟見[整理收據](TEST_TEMP_REVERSIBLE_ISOLATION_20261005.md)與output/qa/reversible_cleanup_20261005。實際r015 d還原並重新隔離、全879項identity核對通過。
+- 1251原白名單中879根同C盤隔離至C:/ta_iso_1005，642純pytest fixture、229空根、8mypy快取，108054檔、AllocationSize前後4,951,450,624bytes一致；不釋放檔案容量，未永久刪除／清空回收筒／改權限。r015 d/e/f成功，g/h/i保留；R20/R26 user Temp136空根成功，具QA引用的群組保留。372根保留，58引用根及19占用／權限未通過者均未動，精確理由／映射／還原步驟見[整理收據](../../06_qa/TEST_TEMP_REVERSIBLE_ISOLATION_20261005.md)與output/qa/reversible_cleanup_20261005。實際r015 d還原並重新隔離、全879項identity核對通過。
 - 最新只讀容量：C free237,505,548,288／既有需求215,285,235,712；D free300,638,941,184／既有需求295,279,001,600，兩者點時間PASS；不歸因本批隔離，不啟動writer，實際writer前重新查核。本批必要永久刪除清單為空；若要真正釋空間，879項未批准候選另需逐路徑批准。
 - Native不重開：此前driver的pre-start訊號／run與timeout觀測、sleep(.02)等待及讀回sealed config／paint條件修正已記錄；歷史90秒根因仍未知，最終4.5秒真實鏈已接受。未開代理／producer／訓練／全量tests，未動正式資料／模型／持倉／排程。本批結束交回父層，按唯一原plan啟動後續階段。
 
@@ -227,14 +227,14 @@ Native 已有 1000×835 outer／125% 同版部分四用途／六分頁證據。1
 
 沿用原計畫，UX01有界基線／UX16來源子集／UX17量測已交付；產品程式未改，階段1優化尚未開始。首屏median10.148秒、資料10.126秒，30次列選取高亮p95=116.60ms；不能當篩選／圖表驗收。首次市場探索Overview worker發生重資料切片，loaded全程CPU60.94秒／RSS1.57GB、約90秒合作退出，是下一包工程入口，不歸因自然成熟。來源／正式資格／暖機／全市場與benchmark缺口仍見矩陣；原UX依賴不跳過。
 
-完整結論／同版hash／失敗紀錄／兩位Luna工具派發及自省限制見[效能基線](PRODUCT_STAGE01_PERFORMANCE_BASELINE_20261005.md)及[來源矩陣](PRODUCT_STAGE01_SOURCE_MATRIX_20261005.md)。五個child與輸入guard通過，PID均退出；外層末尾Unicode print exit1保留，提交版僅輸出與CPU命名收尾，基線未重跑。不重開已接受的1477／learner、不producer／訓練／全量回歸／永久刪除／push，unknown根檔及還原隔離均保留。本包本地commit／blob核驗後停止交父層。
+完整結論／同版hash／失敗紀錄／兩位Luna工具派發及自省限制見[效能基線](../../06_qa/PRODUCT_STAGE01_PERFORMANCE_BASELINE_20261005.md)及[來源矩陣](../../06_qa/PRODUCT_STAGE01_SOURCE_MATRIX_20261005.md)。五個child與輸入guard通過，PID均退出；外層末尾Unicode print exit1保留，提交版僅輸出與CPU命名收尾，基線未重跑。不重開已接受的1477／learner、不producer／訓練／全量回歸／永久刪除／push，unknown根檔及還原隔離均保留。本包本地commit／blob核驗後停止交父層。
 
 
 ## 2026-10-05 階段1限定效能修正包
 
 兩位指定Luna Max完成7個產品檔及6個test檔修正，root整合；profiler及main未改。日期解析單次memoize、回測／組合首次圖表lazy與可見錯誤重試、同輪盤勢整批近期價格及合作取消／native-finished關閉已驗。同條件5跑首屏10.148→8.642s（14.84%）、Industry3.206→1.842s（42.56%）、Backtest1.098→0.893s（18.62%），完整rowset SHA不變；四筆只啟動RSS約0.70→0.57GB。Loaded30關閉13.349s且worker0；完整盤勢正常完成另以Native探針驗，peakRSS1.452GB不與提前取消0.675GB混報。30列高亮p95 49.65ms不代表全互動速度。
 
-Market61、root loader9（8項重跑）、整合47、Workbench85、validator25／4skip、mypy766、13檔compile通過；唯一Windows fixture長路徑失敗保留，短新Temp重跑1pass。5＋1 Native場景12個launcher／Python PID觀測均退出。來源與資源邊界、code／summary SHA與原始收據見[階段1收據](PRODUCT_STAGE1_PERFORMANCE_IMPROVEMENT_20261005.md)，commit readback留output。原plan append-only，UX01→UX16/17→UX18/19→UX04/05依賴維持。階段1／UX17仍部分完成：早期breadth／relative SQL僅區段前後取消，來源availability／warm-up／PIT／universe／benchmark與自然ML資格未全部完成；不新增方法或UX18 Gate。
+Market61、root loader9（8項重跑）、整合47、Workbench85、validator25／4skip、mypy766、13檔compile通過；唯一Windows fixture長路徑失敗保留，短新Temp重跑1pass。5＋1 Native場景12個launcher／Python PID觀測均退出。來源與資源邊界、code／summary SHA與原始收據見[階段1收據](../../06_qa/PRODUCT_STAGE1_PERFORMANCE_IMPROVEMENT_20261005.md)，commit readback留output。原plan append-only，UX01→UX16/17→UX18/19→UX04/05依賴維持。階段1／UX17仍部分完成：早期breadth／relative SQL僅區段前後取消，來源availability／warm-up／PIT／universe／benchmark與自然ML資格未全部完成；不新增方法或UX18 Gate。
 
 1477既有Native驗收不重開，1000×835／125%接受與1000×800限制維持；沒有writer／訓練／永久刪除／push，未知paper檔及C:/ta_iso_1005映射未動。本地commit/blob/status驗證後停止交父層。
 
@@ -245,7 +245,7 @@ Market61、root loader9（8項重跑）、整合47、Workbench85、validator25�
 
 最終單跑loaded30首屏9.350s、p95 54.173ms、peakRSS618,389,504 bytes、全程13.421s退出；這是spot check，不替換舊5跑median。五跑凍結gate逐項核對：首屏-14.84%、四筆純啟動RSS-18.19%、loaded30+close峰值-57.00%（含提前取消）、p95 49.65<300ms皆通過；Industry42.56%通過20%，Backtest18.62%未達20%（原凍結是兩段各自20%，已更正文案，不放寬或微調湊數）。上包13.349s是全程序時間而非close latency，PID退出證實不是只藏UI。完整normal retry RSS1,456,594,944 bytes與提前取消分列。
 
-詳見[取消與gate收據](PRODUCT_STAGE1_SQL_CANCELLATION_20261005.md)與output/qa/product_stage01_20261005/stage1_sql_verified.json。main／view／原初始化優化／profiler的未變blob已核對，舊數字保持其版本身份。沒有重跑五baseline／訓練／producer／大DBcopy／永久清理／push；未知paper檔與C:/ta_iso_1005映射未動。停止交父層。
+詳見[取消與gate收據](../../06_qa/PRODUCT_STAGE1_SQL_CANCELLATION_20261005.md)與output/qa/product_stage01_20261005/stage1_sql_verified.json。main／view／原初始化優化／profiler的未變blob已核對，舊數字保持其版本身份。沒有重跑五baseline／訓練／producer／大DBcopy／永久清理／push；未知paper檔與C:/ta_iso_1005映射未動。停止交父層。
 
 下一原plan包是stage1／UX02純呈現共用狀態字典，先接Research Console／Backtest，沿用上下文列與分層元件，保留未知碼、狀態維度及結果身份；本包只盤點，未實作。UX16來源能力、UX19容量／writer依賴與自然ML資格分開，不拿自然成熟阻擋UX17／UX02工程。不宣告整個stage1／UX17或全部gate完成，也不盲跳UX18／新ML。
 
@@ -254,7 +254,7 @@ Market61、root loader9（8項重跑）、整合47、Workbench85、validator25�
 
 `ui_qt/status_vocabulary.py` 提供純呈現 `status_label`／`status_detail`，明確區分 data／load／research／qualification／event／validation；未知碼保留，completed 不跨維度授予資格。盤勢、持倉系統健康、選股、個股及 Console 的既有入口共用詞彙；Workbench 將時間等待／休市與具名故障分開，回測保留 PASS／WARN／FAIL 並加白話驗證狀態。原始診斷、來源及日期／身份沿原 DTO 保留，沒有修改策略／producer／模型或拒絕 guards。
 
-本包是 UX02 有限落點，非全頁狀態重構或整個階段1完成。Backtest 初始化18.62%仍未達20%凍結門檻；UX16來源／PIT及UX19 writer／容量依賴另列，不以自然成熟阻擋本包工程。詳見 [UX02驗證收據](../06_qa/UX02_SHARED_STATUS_VOCABULARY_20261005.md)。未重跑效能／learner／Native1477、未producer／清理／push，未知根檔及C:/ta_iso_1005還原映射未動。完成本地commit／blob核驗後停止交父層。
+本包是 UX02 有限落點，非全頁狀態重構或整個階段1完成。Backtest 初始化18.62%仍未達20%凍結門檻；UX16來源／PIT及UX19 writer／容量依賴另列，不以自然成熟阻擋本包工程。詳見 [UX02驗證收據](../../06_qa/UX02_SHARED_STATUS_VOCABULARY_20261005.md)。未重跑效能／learner／Native1477、未producer／清理／push，未知根檔及C:/ta_iso_1005還原映射未動。完成本地commit／blob核驗後停止交父層。
 
 
 ## 2026-10-05 UX03／06／13 收藏原來源增量交付
@@ -302,12 +302,12 @@ Storage/UI agent21項＋root related93項已解決全部失敗；WB85、validato
 Native鍵鼠／縮放／跨頁、全Appstartup及3–5真人驗收另待桌面時段；未操控使用者視窗。沒有全市場採集／正式DB或registry寫入／train／大DBcopy／永久清理／push；未知paper及C:/ta_iso_1005映射不動。既有featurev2／舊bookmarks保持身份，無rank來源仍unknown，未靜默遷移。raw與commitreadback output/qa/original_rank_publisher_20261005；tracked證據 docs/06_qa/UX18_ORIGINAL_STOCK_RANKING_PUBLISHER_20261005.md。原plan151202bytes前綴完整保留，只追加，本地commit核驗後停止交父層。
 
 
-[UX18完整收據](UX18_ORIGINAL_STOCK_RANKING_PUBLISHER_20261005.md)
+[UX18完整收據](../../06_qa/UX18_ORIGINAL_STOCK_RANKING_PUBLISHER_20261005.md)
 
 
 ## 2026-10-05 UX19 有界儲存與發布復原延伸
 
-本批唯讀參照盤點與 dry-run 不提供永久刪除授權；歷史 manifest／artifact／v1-v2 收藏參照保留，未知 schema、缺件、來源不完整及超預算採保守保留。排名首次發布的缺件指標 CAS 與隔離跨程序復原收據、容量時點政策及驗證結果見 [限定收尾收據](UX19_STORAGE_AND_PUBLICATION_RECOVERY_20261005.md)。未改原引擎／排名／方法／日期，未重跑既有真實 publisher 或 ML。
+本批唯讀參照盤點與 dry-run 不提供永久刪除授權；歷史 manifest／artifact／v1-v2 收藏參照保留，未知 schema、缺件、來源不完整及超預算採保守保留。排名首次發布的缺件指標 CAS 與隔離跨程序復原收據、容量時點政策及驗證結果見 [限定收尾收據](../../06_qa/UX19_STORAGE_AND_PUBLICATION_RECOVERY_20261005.md)。未改原引擎／排名／方法／日期，未重跑既有真實 publisher 或 ML。
 
 真實 MainWindow 九工作區在空資料、隔離配置、offscreen 子程序最小啟動／正常關閉通過（PID 23772，worker 0，guard 無違規）；這不替代帶正式資料的 App 功能、Native 或真人驗收。其他 consumer／完整方法字典／正式母體與排程／其他 writer 生命周期／長期自然成長仍是工程待辦；Backtest18.62%／20%保持未達，來源 availability／PIT／自然資格另列。使用者其他對話的容量／Evidence 變更保留且不納入本批提交，中央政策以時點 pin 為準。
 
@@ -316,7 +316,7 @@ Native鍵鼠／縮放／跨頁、全Appstartup及3–5真人驗收另待桌面�
 
 既有兩條 MA 三態快照經純比較模型、有限歷史 reader 與背景 UI 呈現本次新入選／持續符合／重新入選／未再符合，並保存前次日期、理由與可回放來源身份；不是策略升降級服務。無效／缺件／漏日／同日修訂／版本或母體變更及回填保持未知，不在刷新時寫事件。日曆只讀現有快取，publication 前可得性核驗；現有真實來源只有同日，不能作跨日自然歷程證明。
 
-此為原計畫 §8.1／UX09 的研究讀取切片；不更換母體權威或舊標籤、不啟動自然 capture／outcome 階段5，不宣告首版完成。完整方法字典、其他 consumer 融合、正式母體／排程與其他 writer 生命周期仍是工程待辦，Backtest18.62%／20%不變；Native與真人驗收另待桌面時段。詳見 [UX09 限定收據](UX09_RESEARCH_MEMBERSHIP_LIFECYCLE_20261005.md)。
+此為原計畫 §8.1／UX09 的研究讀取切片；不更換母體權威或舊標籤、不啟動自然 capture／outcome 階段5，不宣告首版完成。完整方法字典、其他 consumer 融合、正式母體／排程與其他 writer 生命周期仍是工程待辦，Backtest18.62%／20%不變；Native與真人驗收另待桌面時段。詳見 [UX09 限定收據](../../06_qa/UX09_RESEARCH_MEMBERSHIP_LIFECYCLE_20261005.md)。
 
 
 ### UX09 最終限定收據（2026-10-05）
@@ -332,7 +332,7 @@ Native鍵鼠／縮放／跨頁、全Appstartup及3–5真人驗收另待桌面�
 
 本包關閉UX09索引／分頁／索引程式內版本復原；第一版工程剩餘固定F1–F4，詳細終點與owner見收據。Backtest18.62%／20%仍差1.38百分點，不重測湊數或放寬。舊1477 Native已在6691ec78通過，較早「仍待1477」文字由此更正；新分頁／跨頁Native及3–5位真人另驗。1000×835 outer／125%已接受，不新增1000×800硬門檻。具名full-cohort與原完整Top/Bottom標籤沿現況，官方全市場／新百分位方法只有擴充時才要明確決定，不阻塞目前研究限定工程。
 
-完整操作與排錯見 APPLICATION_MANUAL 的歷史索引小節；[詳細驗證、來源選項與F1–F4凍結清單](UX09_HISTORY_INDEX_AND_RECOVERY_20261005.md)。
+完整操作與排錯見 APPLICATION_MANUAL 的歷史索引小節；[詳細驗證、來源選項與F1–F4凍結清單](../../06_qa/UX09_HISTORY_INDEX_AND_RECOVERY_20261005.md)。
 
 
 ## 2026-10-05 F2／F3 原市場頁共享來源與已開能力矩陣（最新）
@@ -345,7 +345,7 @@ F2／F3 在已接受的 A／A 研究限定範圍完成：原大盤指數併列�
 
 第一版工程剩 F1（18.62%／20%，差 1.38pp；不重測微調）及 F4（整條跨頁整合、部署、長期總容量）。新 Native／3–5 位真人另驗；舊1477 Native已在6691ec78完成，不重列待辦。1000×835 outer／125%沿已接受，不加1000×800硬門檻。工程缺陷不稱等自然成熟；source/capacity／Evidence 屬另一 owner，保留其變更並排除本批提交。沒有清理、正式資料寫入、訓練、前景視窗操作或 push。
 
-[本批詳細收據](F2_F3_SHARED_CONSUMERS_AND_CAPABILITIES_20261005.md)
+[本批詳細收據](../../06_qa/F2_F3_SHARED_CONSUMERS_AND_CAPABILITIES_20261005.md)
 
 
 ## 2026-10-05 F4跨頁整合與資源終驗（最新）
@@ -358,7 +358,7 @@ MainWindow明示snapshot root/cohort、original-rank root接線完成；actual9�
 
 F2／F3 A／A不重開；F1保持18.62%／20%、差1.38pp，由父層處理例外／後續方向，不重測微調。正式WindowsTask未查改，manual/on-demand沿用；其他owner三檔與Paper未納提交，未寫正式資料、未操作使用者視窗、未刪資料、未push。新Native／真人／自然資格另列，舊1477 Native不重跑，1000×835 outer／125%維持、不新增1000×800門檻。
 
-[本批逐項收據／明確阻塞／回滾](F4_RELEASE_INTEGRATION_AND_RESOURCE_ACCEPTANCE_20261005.md)
+[本批逐項收據／明確阻塞／回滾](../../06_qa/F4_RELEASE_INTEGRATION_AND_RESOURCE_ACCEPTANCE_20261005.md)
 
 
 ## 2026-10-05 F4 項目 revision 儲存與長留存實測（最新）
@@ -369,7 +369,7 @@ F2／F3 A／A不重開；F1保持18.62%／20%、差1.38pp，由父層處理例�
 
 新隔離v3長留存限制已修，舊格式歷史估算不回寫；**正式v1/v2 COW converter／activation切換尚未實作及核准**。本批僅readonly dry-run，原DBbytes不變；不得把正式部署未做寫成等自然成熟，F4不能全關閉。F1差1.38pp交父層、F2/F3 A/A不重開，新Native／真人／自然資格另列；不清理、不push、不改其他owner。
 
-[完整收據與 COW 剩餘工程](F4_ITEM_REVISION_STORAGE_AND_RETENTION_20261005.md)
+[完整收據與 COW 剩餘工程](../../06_qa/F4_ITEM_REVISION_STORAGE_AND_RETENTION_20261005.md)
 
 
 ## 2026-10-05 F4 SQLite COW converter 與明示 activation（最新）
@@ -380,7 +380,7 @@ SQLite v1/v2→獨立v3 COW converter、CLI dry-run/convert/activation-preview/a
 
 本批COW實作工程關閉；正式使用者apply另行核准。預設canonical SQLite不存在、legacy default.json存在，實際store/mode/override仍待父層確認；沒有初始化缺失DB或讀真實JSON。F1差1.38pp交父層方向，F2/F3 A/A不重開；新Native/真人/自然資格分列，不能把部署批准寫成等自然成熟。
 
-[逐項COW驗證、操作與正式部署邊界](F4_SQLITE_COW_CONVERTER_AND_ACTIVATION_20261005.md)
+[逐項COW驗證、操作與正式部署邊界](../../06_qa/F4_SQLITE_COW_CONVERTER_AND_ACTIVATION_20261005.md)
 
 
 ### 最終容量守衛收尾（2026-10-05）
@@ -398,4 +398,4 @@ SQLite v1/v2→獨立v3 COW converter、CLI dry-run/convert/activation-preview/a
 
 F1 exact18.621965821542936%／20%差15.1294400013285ms（約15.13ms）例外尚未批准；F2／F3 A/A不重開。UX07未啟動，新Native／真人／自然資格另列。原整份計畫階段done1／partial5／pending3、UX done2／partial14／pending8保持，有限工程完成不等於整份產品計畫完成。沒有清理、producer／ML重跑、Native或push；其他對話檔案保留排除。
 
-[JSON路徑逐項驗證與正式批准邊界](./F4_LEGACY_JSON_COW_AND_ACTIVATION_20261005.md)
+[JSON路徑逐項驗證與正式批准邊界](../../06_qa/F4_LEGACY_JSON_COW_AND_ACTIVATION_20261005.md)

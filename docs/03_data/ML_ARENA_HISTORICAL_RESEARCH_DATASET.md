@@ -709,7 +709,7 @@ v2 明確分開兩個 gate：`paired_e0_e3_feature_candidate=true` 表示成熟�
 | label-eligible | **0**；v3 仍不具合格標籤或真實資料訓練資格。 |
 | companions | hash 綁定 5 份：raw OHLCV path、action path crosswalk v2、TWSE action crosswalk v3、TWSE factor identity reconciliation v4、halt/resume crosswalk v2。 |
 
-v3 與 v2 的獨立逐列比對收據為[輸入包 v3 獨立讀回](../../.pytest-owned-temp/baldr-arena-data-completion-20261108-01/cross_market_bundle_v3_independent_readback.json)。另加入 TWSE v4 身分對帳只供稽核，沒有把 6 個來源／因子身分命中擴大解讀為完整公司行動覆蓋。W1/W5 日期旁車仍為獨立候選輸入、不併進首輪；其 BFI 盤中可得時間未知、W5 歷史市值分位缺失。W3 風險標籤與 W6 成熟 OOF 輸入未備妥；raw path 仍未還原公司行動，日級可交易狀態、交易限制、成本及可比 benchmark 也未閉環。Top-150 不是歷史台灣 50／中型 100 成分母體。所有資料仍在本機，未訓練、未上傳 Colab／Drive、未寫正式資料庫。
+v3 與 v2 的獨立逐列比對收據原指向本機暫存檔 `.pytest-owned-temp/baldr-arena-data-completion-20261108-01/cross_market_bundle_v3_independent_readback.json`；目前工作樹中找不到該原始檔，本輪未重建或以其他文件替代其內容。另加入 TWSE v4 身分對帳只供稽核，沒有把 6 個來源／因子身分命中擴大解讀為完整公司行動覆蓋。W1/W5 日期旁車仍為獨立候選輸入、不併進首輪；其 BFI 盤中可得時間未知、W5 歷史市值分位缺失。W3 風險標籤與 W6 成熟 OOF 輸入未備妥；raw path 仍未還原公司行動，日級可交易狀態、交易限制、成本及可比 benchmark 也未閉環。Top-150 不是歷史台灣 50／中型 100 成分母體。所有資料仍在本機，未訓練、未上傳 Colab／Drive、未寫正式資料庫。
 
 ## 2026-11-09 TPEx 面額變更標籤重算候選旁表 v1
 

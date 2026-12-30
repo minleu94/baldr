@@ -41,7 +41,7 @@ snapshot receipt 原有 D: 路徑與 F: 實體位置不一致，保持原件不�
 
 OOC 上游 training manifest canonical `ca197fcbfd894bf4785fb39e6f782eaf676eab83dd5a79f06b5c2504e9bf5389` 在受限 5 份現存 training manifest 中未定位；所有未解閉包保持保護，不能宣稱完整 raw closure。現行校準 ECE 2627bp 超過 500bp，Brier 3175 比未校準 2956 差，維持 research／alpha=0。Track B R8 合約仍有 currency／source timing／衝突等缺口，ML training/OOS 未授權；不啟動重訓。
 
-[Retention Policy](RETENTION_POLICY.json) 定義 Release 至少 current RC＋已核 rollback＋所有 Golden；Trial 14 天、cache 30 天只觸發預覽；保留可續跑／最後完成／最佳 accepted checkpoint；failed run 保留原始失敗證據。任何既有產物仍須具名批准。新 cache 身分含 source/revision/availability/cutoff/schema/features/labels/code，不跨 PIT 合併，不重寫正式資料。
+[Retention Policy](../../../06_qa/track_c/RETENTION_POLICY.json) 定義 Release 至少 current RC＋已核 rollback＋所有 Golden；Trial 14 天、cache 30 天只觸發預覽；保留可續跑／最後完成／最佳 accepted checkpoint；failed run 保留原始失敗證據。任何既有產物仍須具名批准。新 cache 身分含 source/revision/availability/cutoff/schema/features/labels/code，不跨 PIT 合併，不重寫正式資料。
 
 容量警戒 120 GiB、緊急審查 40 GiB 為本線操作建議；既有 heavy ML 預算 35 GiB persistent＋40 GiB scratch＋20 GiB reserve＝95 GiB。當前不足 95 GiB；即使回收全部 9.23 GiB 仍不足。工程 probe 限 1 GiB persistent＋1 GiB scratch、8 GiB Job memory／12 processes。未安裝自動清理或更改排程／既有 guard。
 

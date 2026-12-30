@@ -2,7 +2,7 @@
 
 > 本文紀錄日期為 2026-09-22；標題的 2026-05-20 是受影響的市場資料日期。模型隔離只涵蓋本文具名確認的產物，不代表全部歷史模型均已核實。
 
-本紀錄涵蓋模型 metadata 盤點與修訂保護；這部分未載入正式 joblib/pickle、未重訓或 promote，focused tests 僅使用隔離 synthetic fixture。另一路已完成的正式價格修復見[修復紀錄](HISTORICAL_PRICE_SPIKE_2026_09_21.md)。價格修復 receipt 的 canonical schema 是 `historical-price-spike-repair-20260921.v1`；模型 guard 不另建第二套 receipt 格式。
+本紀錄涵蓋模型 metadata 盤點與修訂保護；這部分未載入正式 joblib/pickle、未重訓或 promote，focused tests 僅使用隔離 synthetic fixture。另一路已完成的正式價格修復見[修復紀錄](../../06_qa/HISTORICAL_PRICE_SPIKE_2026_09_21.md)。價格修復 receipt 的 canonical schema 是 `historical-price-spike-repair-20260921.v1`；模型 guard 不另建第二套 receipt 格式。
 
 ## 已確認的產物
 
@@ -12,7 +12,7 @@
 - 實際校準 active pointer 是 `D:\Min\Python\Project\FA_Data_Shadow\recommendation_learning\recommendation-calibration-active-pointer.json`，狀態為 `rule_only`，candidate/artifact/dataset 為 null，formal order 關閉；本輪沒有可停用的 calibration candidate。
 - 舊 `D:\Min\Python\Project\FA_Data\models\*.pkl` 只做 metadata inventory，沒有載入；其訓練時間窗與來源 hash 無法由檔案 mtime 證明，不能推論為乾淨。
 
-完整的 bounded readback 在 [model_impact_metadata.json](../../output/qa/price_repair_20260921/model_impact/model_impact_metadata.json)，盤點程式為 [inspect_model_metadata.py](../../output/qa/price_repair_20260921/model_impact/inspect_model_metadata.py)。
+完整的 bounded readback 在 [model_impact_metadata.json](../../../output/qa/price_repair_20260921/model_impact/model_impact_metadata.json)，盤點程式為 [inspect_model_metadata.py](../../../output/qa/price_repair_20260921/model_impact/inspect_model_metadata.py)。
 
 ## 已實作的最小保護
 
@@ -35,10 +35,10 @@
 
 - `pytest tests/test_ml_pit_year_shard_exporter.py -q -o addopts=`：18 passed；`tests/test_build_ml_pit_year_shards_cli.py`：3 passed；`tests/test_ml_historical_snapshot_provider.py`：5 passed；`tests/test_ml_all_field_snapshot_provider.py`：10 passed；四條 gate/provider/exporter route 合計 36 passed。
 - `pytest tests/test_allocation_release_adapter.py -q -o addopts=`：8 passed。
-- `pytest tests/test_ml_allocation_inference_service.py -q -o addopts=`：11 passed，包含 operational wrapper 在 joblib 前執行 quarantine callback 的回歸；六條 route 的正式整合命令合計 55 passed，完整 stdout 保存在 [pytest_integration_55.log](../../output/qa/price_repair_20260921/model_impact/pytest_integration_55.log)。
+- `pytest tests/test_ml_allocation_inference_service.py -q -o addopts=`：11 passed，包含 operational wrapper 在 joblib 前執行 quarantine callback 的回歸；六條 route 的正式整合命令合計 55 passed，完整 stdout 保存在 [pytest_integration_55.log](../../../output/qa/price_repair_20260921/model_impact/pytest_integration_55.log)。
 - collect-only readback：55 tests collected；route 計數為 18 + 3 + 5 + 10 + 8 + 11。
 - 回歸涵蓋：無 CSV source dirs 仍會被 receipt 阻擋、自動 pending marker、explicit 與 automatic union、all-symbol empty rows、cutoff 未到 source date 可通過、snapshot direct DB 阻擋，以及 5/19 起跨 5/20 的 forward label window 阻擋。
-- `python scripts/quant_guard_linter.py`：financial float boundaries 與 look-ahead checks 均通過；原始輸出保存在 [quant_guard_linter.log](../../output/qa/price_repair_20260921/model_impact/quant_guard_linter.log)。
-- focused mypy：7 source files 無錯，輸出保存在 [mypy_7_sources.log](../../output/qa/price_repair_20260921/model_impact/mypy_7_sources.log)；changed Python files 已通過 `py_compile`，輸出保存在 [pycompile.log](../../output/qa/price_repair_20260921/model_impact/pycompile.log)。小型索引見 [qa_summary.json](../../output/qa/price_repair_20260921/model_impact/qa_summary.json)。
+- `python scripts/quant_guard_linter.py`：financial float boundaries 與 look-ahead checks 均通過；原始輸出保存在 [quant_guard_linter.log](../../../output/qa/price_repair_20260921/model_impact/quant_guard_linter.log)。
+- focused mypy：7 source files 無錯，輸出保存在 [mypy_7_sources.log](../../../output/qa/price_repair_20260921/model_impact/mypy_7_sources.log)；changed Python files 已通過 `py_compile`，輸出保存在 [pycompile.log](../../../output/qa/price_repair_20260921/model_impact/pycompile.log)。小型索引見 [qa_summary.json](../../../output/qa/price_repair_20260921/model_impact/qa_summary.json)。
 
 模型隔離子任務沒有修改 `daily_prices`、`technical_indicators`、scheduler、collector 或模型 bytes；正式資料修復狀態以獨立修復紀錄為準。修訂後的 availability 沒有回填成 2026-05-20 當時已知。

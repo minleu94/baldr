@@ -41,12 +41,33 @@ class StableConservativeExecutor(StrategyExecutor):
             strategy_id='stable_conservative_v1',
             strategy_version=version,
             name='穩健策略' if version == '1.0.0' else '穩健策略（因果缺值版）',
+            family='均值回歸計分策略',
             description='在均值回歸市場中尋找被低估的機會，追求穩定報酬。適合風險承受度低的投資者。',
+            entry='綜合技術總分達買入門檻（預設固定 55 分，或分位數模式達 8000 bp）且連續確認 3 個交易日，並結束 5 日冷卻期後進場。',
+            exit='綜合技術總分跌破賣出門檻（預設固定 45 分，或分位數模式低於 4000 bp）且連續確認 3 個交易日後出場。',
             regime=['Reversion'],
             not_suitable_regime=['Trend', 'Breakout'],
             risk_level='low',
-            risk_description='低風險策略，追求穩定報酬。但可能錯過快速上漲的機會。',
+            risk_description='低風險策略，透過較長確認期與冷卻期減少頻繁交易，追求穩定報酬；但在急漲趨勢行情可能錯過波段。支援單股、批次與參數掃描。',
             target_type='stock',
+            required_features='日 OHLCV（開高低收、成交股數）與因果技術指標／型態／量能綜合分數。',
+            data_assumptions=(
+                'v1.1.0 採嚴格因果缺值處理：按連續有效報價區段計算指標，無價零量日不補值、不偷看未來；分位數模式需 60 筆暖機；未授歷史 PIT 資格。'
+                if version == '1.1.0'
+                else '舊版回歸口徑（v1.0.0）；僅供歷史對照。'
+            ),
+            params={
+                'threshold_mode': {'type': 'choice', 'default': 'fixed', 'choices': ['fixed', 'quantile'], 'description': '門檻模式'},
+                'buy_score': {'type': 'float', 'default': 55, 'description': '買入閾值（低估區間）'},
+                'sell_score': {'type': 'float', 'default': 45, 'description': '賣出閾值（穩定獲利）'},
+                'buy_quantile_bp': {'type': 'int', 'default': 8000, 'description': '買入分位數基點'},
+                'sell_quantile_bp': {'type': 'int', 'default': 4000, 'description': '賣出分位數基點'},
+                'quantile_warmup_observations': {'type': 'int', 'default': 60, 'description': '分位數暖機期'},
+                'quantile_method': {'type': 'choice', 'default': 'nearest_rank', 'choices': ['nearest_rank'], 'description': '分位數方法'},
+                'buy_confirm_days': {'type': 'int', 'default': 3, 'description': '買入確認天數'},
+                'sell_confirm_days': {'type': 'int', 'default': 3, 'description': '賣出確認天數'},
+                'cooldown_days': {'type': 'int', 'default': 5, 'description': '交易後冷卻天數'},
+            },
             default_params={
                 'threshold_mode': 'fixed',
                 'buy_score': 55,  # 較低的買入閾值（尋找被低估）

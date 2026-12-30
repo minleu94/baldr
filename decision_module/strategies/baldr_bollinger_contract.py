@@ -42,8 +42,14 @@ def strategy_metadata() -> dict[str, Any]:
     return deepcopy({
         "strategy_id": STRATEGY_ID, "strategy_version": STRATEGY_VERSION,
         "name": "布林基礎突破（研究）",
+        "family": "布林突破研究",
         "description": "BBANDS30／2倍SMA首次向上突破；連續確認後下一有效開盤進場，收盤跌破中軌後下一有效開盤出場。自有研究假說，非壓縮策略；暖機／缺件不補值，未驗有效性或歷史PIT。",
+        "entry": "前一交易列收盤 <= 上軌且當列收盤 > 上軌，連續 1／2／3 列維持高於上軌確認後發進場意圖。",
+        "exit": "收盤價嚴格低於中軌（SMA30）發出場意圖；等於中軌維持持有。",
         "regime": ["Trend", "Breakout"], "risk_level": "high", "target_type": "stock",
+        "risk_description": "突破型高波動研究假說，盤整震盪易遭遇假突破與反覆進出；不設固定停損。支援單股、批次與參數掃描。",
+        "required_features": "日 OHLCV（收盤價、成交股數）、因果 BBANDS30（SMA30 ± 2σ）。",
+        "data_assumptions": "無時區唯一遞增日期索引；連續有效 OHLC 暖機 30 列，缺件不補值並重置確認計數與重新暖機；未驗歷史 PIT。",
         "params": {"entry_confirm_sessions": {
             "type": "choice", "default": 1, "choices": [1, 2, 3],
             "description": "突破連續確認交易列（1／2／3）"}},

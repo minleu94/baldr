@@ -57,6 +57,14 @@ class StrategyMeta:
     risk_description: str = ""  # 風險敘述
     target_type: str = "stock"  # 'stock', 'industry', 'both'
     default_params: Dict[str, Any] = field(default_factory=dict)
+    family: str = ""  # 策略家族分類
+    entry: str = ""  # 入場條件摘要
+    exit: str = ""  # 出場條件摘要
+    params: Dict[str, Any] = field(default_factory=dict)  # 結構化參數說明與範圍
+    required_features: str = ""  # 必要資料與指標
+    data_assumptions: str = ""  # 資料假設與暖機／缺值規則
+    cost: str = ""  # 成本與撮合假設
+    qualification: str = ""  # 來源資格（原文，不代表核准）
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     
@@ -69,7 +77,7 @@ class StrategyMeta:
     
     def to_dict(self) -> Dict[str, Any]:
         """轉換為字典"""
-        return {
+        payload: Dict[str, Any] = {
             'strategy_id': self.strategy_id,
             'strategy_version': self.strategy_version,
             'name': self.name,
@@ -82,6 +90,14 @@ class StrategyMeta:
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'updated_at': self.updated_at.isoformat() if self.updated_at else None
         }
+        for key in (
+            'family', 'entry', 'exit', 'params',
+            'required_features', 'data_assumptions', 'cost', 'qualification',
+        ):
+            value = getattr(self, key)
+            if value:
+                payload[key] = value
+        return payload
 
 
 @runtime_checkable

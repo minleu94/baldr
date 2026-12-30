@@ -52,6 +52,14 @@ class BaldrBollingerSqueezeExecutor:
                 or not source.index.is_monotonic_increasing
                 or not source.index.equals(source.index.normalize())):
             raise ValueError("布林帶寬研究須為無時區、唯一且依日遞增的日期索引")
+        # SQLite 舊 schema 可能保留全空的日期別名；日期已由索引核驗。
+        # 部分缺值的別名仍交由因果指標檢查，不得掩蓋實際的無效日期。
+        empty_date_aliases = [
+            key for key in ("Date", "date", "trade_date", "trading_date")
+            if key in source and source[key].isna().all()
+        ]
+        if empty_date_aliases:
+            source = source.drop(columns=empty_date_aliases)
         volume_key = next((key for key in ("成交股數", "Volume", "volume") if key in source), None)
         close_key = next((key for key in ("收盤價", "Close", "close") if key in source), None)
         if volume_key is None or close_key is None:

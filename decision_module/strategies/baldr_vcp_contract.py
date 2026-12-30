@@ -56,6 +56,13 @@ def strategy_metadata() -> dict[str, Any]:
     return deepcopy({
         "strategy_id": STRATEGY_ID, "strategy_version": STRATEGY_VERSION,
         "name": "三段轉折收縮突破（研究）",
+        "family": "波動收縮突破研究",
         "description": "左右各2列確認轉折；15至60列內三段跌幅遞減、低點抬高、末段均量低於首段；首次放量突破三峰且高於SMA50，跌破SMA20出場。自有固定假說，非通用VCP認證。",
-        "regime": ["Breakout"], "risk_level": "high", "target_type": "stock", "params": {},
+        "entry": "15–60 列內完成三段收縮（首段跌幅 <= 30%、末段 <= 8%、低點遞增、末段均量縮減），收盤首次突破三峰最高價且 > SMA50，量 > 20 日均量 × 1.5。",
+        "exit": "收盤價嚴格低於 SMA20 發出場意圖（出場優先於進場）；等於 SMA20 維持持有。",
+        "regime": ["Breakout"], "risk_level": "high", "target_type": "stock",
+        "risk_description": "固定規格研究假說，僅支援「單股模式」（批次、參數掃描與 Walk-Forward 尚未開放）；條件嚴格導致觸發次數稀少。",
+        "required_features": "日 OHLCV（最高／最低／收盤價、原始整數成交股數）、Decimal SMA20 與 SMA50。",
+        "data_assumptions": "需至少 80 列連續有效觀測暖機；左右各 2 列確認轉折點（無未來視角），缺件或 `--` 重置窗口與轉折；未驗歷史 PIT。",
+        "params": {},
     })

@@ -36,6 +36,13 @@ def strategy_metadata() -> dict[str, Any]:
     return deepcopy({
         "strategy_id": STRATEGY_ID, "strategy_version": STRATEGY_VERSION,
         "name": "四均線多頭排列（研究）",
+        "family": "均線趨勢研究",
         "description": "MA5>MA10>MA20>MA60由不成立轉成立發進場意圖；排列破壞或相等發出場意圖，沿下一有效開盤撮合。固定觀測期、缺件重暖機的自有研究假說，不是均線斜率或金叉策略；未驗有效性及歷史PIT。",
-        "regime": ["Trend"], "risk_level": "high", "target_type": "stock", "params": {},
+        "entry": "前一交易列四均線未嚴格多頭排列，當列轉為 MA5 > MA10 > MA20 > MA60 時發進場意圖。",
+        "exit": "四條均線皆可計算且不再滿足嚴格多頭排列（含任兩條相等）時發出場意圖。",
+        "regime": ["Trend"], "risk_level": "high", "target_type": "stock",
+        "risk_description": "趨勢跟隨型研究假說，固定 5/10/20/60 期無可調參數；盤整期均線糾結易產生頻繁進出。支援單股與批次模式。",
+        "required_features": "日 OHLCV（收盤價、成交股數）、因果 SMA（MA5／MA10／MA20／MA60）。",
+        "data_assumptions": "無時區唯一遞增日期索引；需連續 60 列有效 OHLC 暖機，缺件不補值並重暖機；未驗歷史 PIT。",
+        "params": {},
     })

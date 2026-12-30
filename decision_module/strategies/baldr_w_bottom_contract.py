@@ -54,8 +54,14 @@ def strategy_metadata() -> dict[str, Any]:
     return deepcopy({
         "strategy_id": STRATEGY_ID, "strategy_version": STRATEGY_VERSION,
         "name": "W底頸線突破（研究）",
+        "family": "形態突破研究",
         "description": "收盤價三點谷於右一列確認；相鄰雙谷合格後突破凍結頸線，跌回頸線出場。自有研究假說，非舊全段形態辨識；不授有效性或歷史PIT。",
+        "entry": "前跌段後確認相鄰雙谷（間隔 3–20 列、高低差 <= 5%、頸線高度 > 1%），在等待期內收盤首次突破凍結頸線發進場意圖。",
+        "exit": "收盤價嚴格跌破該次進場凍結頸線發出場意圖；等於頸線維持持有。",
         "regime": ["Breakout"], "risk_level": "high", "target_type": "stock",
+        "risk_description": "形態突破研究假說，訊號頻率較低；跌破雙谷低點或逾時未突破即失效。支援單股、批次與參數掃描。",
+        "required_features": "日收盤價與成交股數（純價格幾何序列，採高精度 Decimal 計算）。",
+        "data_assumptions": "無時區唯一遞增日期索引；右一列確認局部谷底（無未來視角），缺件清除未進場幾何但保留既有進場區段；未驗歷史 PIT。",
         "params": {"max_wait_sessions": {"type": "choice", "default": 20, "choices": [5, 10, 20],
                                         "description": "第二谷確認後最多等待觀測列（5／10／20）"}},
     })

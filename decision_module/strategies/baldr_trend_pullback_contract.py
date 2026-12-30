@@ -58,14 +58,20 @@ def strategy_metadata() -> dict[str, Any]:
         "strategy_id": STRATEGY_ID,
         "strategy_version": STRATEGY_VERSION,
         "name": "H6d 趨勢回檔低接＋品質動能（研究）",
+        "family": "趨勢回檔品質動能研究",
         "description": (
             "多頭排列（收盤>MA60 且 MA20>MA60、60日動能>0）下的短線回檔低接"
             "（收盤<MA5、不破 MA20×0.97、當日漲幅<=0.5%），依品質動能（mom_60/ATR%）排序，"
             "固定持有 20 交易日出場。搭配 H6d 每日選股器可套用流動性前 200、月營收 YoY>0% 與大盤季線降倉。"
         ),
+        "entry": "多頭條件（收盤 > MA60、MA20 > MA60、60 日動能 > 0）＋短線回檔（收盤 < MA5、> MA20×0.97、當日漲幅 <= 0.5%）＋ATR% > 0.5%。",
+        "exit": "固定持有滿 hold_sessions（預設 20）個交易日後於次交易日開盤出場，不設緊貼 MA20 之固定停損。",
         "regime": ["Trend"],
         "risk_level": "medium",
         "target_type": "stock",
+        "risk_description": "中風險趨勢回檔研究策略；固定持有期內不設緊貼均線停損，若趨勢急轉直下可能承受整段持有期回撤。支援單股、批次與參數掃描。",
+        "required_features": "日 OHLCV（收盤價、成交股數）、因果 MA5／MA20／MA60、60 日動能與 ATR。",
+        "data_assumptions": "無時區唯一遞增日期索引；需 60 列連續有效 OHLC 暖機，缺件不補值；單股執行器不含橫斷面流動性／營收／大盤濾網；未驗歷史 PIT。",
         "params": {
             "hold_sessions": {
                 "type": "int",

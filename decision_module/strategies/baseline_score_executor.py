@@ -37,8 +37,19 @@ class BaselineScoreExecutor(StrategyExecutor):
             'strategy_id': 'baseline_score_threshold',
             'name': '基準分數門檻策略' if version == '1.0' else '基準分數門檻（因果缺值版）',
             'version': version,
-            'description': '總分閾值策略（帶 cooldown 防護），用於回歸測試',
+            'family': '計分門檻（回歸基準）',
+            'description': '總分閾值策略（帶 cooldown 防護），用於回歸測試與基準對照。',
             'category': 'baseline',
+            'regime': ['Trend', 'Reversion'],
+            'entry': '綜合技術總分達買入門檻（預設固定 60 分，或分位數模式達 8000 bp）且連續確認 2 個交易日，冷卻期結束後發進場意圖。',
+            'exit': '綜合技術總分跌破賣出門檻（預設固定 40 分，或分位數模式低於 4000 bp）且連續確認 2 個交易日發出場意圖。',
+            'risk_description': '基準對照策略，依賴多項技術指標加權總分；盤整區間可能反覆觸發門檻，交易後冷卻 3 日以降低雜訊。支援單股、批次與參數掃描。',
+            'required_features': '日 OHLCV（開高低收、成交股數）與因果技術指標／型態／量能綜合分數。',
+            'data_assumptions': (
+                'v1.1.0 採嚴格因果缺值處理：僅使用當下可得歷史計算指標與分位數（暖機 60 筆），無價零量日不補值、不偷看未來；未授歷史 PIT 資格。'
+                if version == '1.1.0'
+                else '舊版回歸口徑（v1.0）；僅供歷史對照。'
+            ),
             'params': {
                 'threshold_mode': {'type': 'choice', 'default': 'fixed', 'choices': ['fixed', 'quantile'], 'description': '門檻模式'},
                 'buy_score': {'type': 'float', 'default': 60, 'description': '買入閾值'},

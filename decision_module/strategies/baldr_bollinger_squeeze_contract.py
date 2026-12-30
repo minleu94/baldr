@@ -38,6 +38,13 @@ def strategy_metadata() -> dict[str, Any]:
     return deepcopy({
         "strategy_id": STRATEGY_ID, "strategy_version": STRATEGY_VERSION,
         "name": "布林帶寬低點突破（研究）",
+        "family": "波動收縮突破研究",
         "description": "前一交易列BBANDS30帶寬位於含自身20列最低，當列首次突破上軌且20日含當日均量比嚴格大於1.5；跌破中軌出場。固定自有研究假說，非VCP，未驗有效性或歷史PIT。",
-        "regime": ["Breakout"], "risk_level": "high", "target_type": "stock", "params": {},
+        "entry": "前列 BBANDS30 帶寬處於 20 列最低點，且當列收盤首次由 <= 上軌轉為 > 上軌，同時當日量 > 20 日均量 × 1.5。",
+        "exit": "策略已就緒且收盤價嚴格低於中軌（SMA30）發出場意圖；等於中軌維持持有。",
+        "regime": ["Breakout"], "risk_level": "high", "target_type": "stock",
+        "risk_description": "固定規格研究假說，僅支援「單股模式」（批次、參數掃描與 Walk-Forward 尚未開放）；低波動收縮後假突破可能造成回撤。",
+        "required_features": "日 OHLCV（收盤價、原始整數成交股數）、因果 BBANDS30 與 20 列帶寬／量能窗口。",
+        "data_assumptions": "無時區唯一遞增日期索引；採 Decimal 交叉相乘避免浮點誤差，缺件不補值並重暖機；未驗歷史 PIT。",
+        "params": {},
     })

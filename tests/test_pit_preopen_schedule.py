@@ -31,6 +31,7 @@ TAIPEI = ZoneInfo("Asia/Taipei")
 
 @pytest.mark.parametrize(("codes", "expected_calls", "succeeds"), [
     ([525, 200], 2, True),
+    ([429, 200], 2, True),
     ([525, 525, 525, 525], 4, False),
     ([403], 1, False),
 ])
@@ -958,3 +959,85 @@ def test_pit_schedule_wrappers_encode_safe_pacific_to_taipei_windows() -> None:
     assert "07:00 PDT / 08:00 PST" in register_cmd
     assert "09:00 PDT / 10:00 PST" in register_cmd
     assert "dryrun" in register_cmd and "register" in register_cmd
+
+
+@pytest.mark.parametrize("blocker", [
+    "pit_preopen_capture_failed:FormalDailyInputProducerError:PIT source transport failed: endpoint=https://test.invalid; attempt=4; http_status=None; error=TimeoutError",
+    "pit_denominator_refresh_failed:RuntimeError:twse official JSON transport retries exhausted; attempts=4; twse official JSON failed: URLError: [Errno 11001] getaddrinfo failed",
+    "pit_denominator_refresh_failed:RuntimeError:tpex official JSON HTTP 522; dns_retries=0",
+])
+def test_natural_capture_retries_transient_failure_with_immutable_attempts(tmp_path, blocker):
+    current = datetime(2026, 12, 30, 8, 3, tzinfo=TAIPEI)
+    calls = []
+
+    def pause(seconds):
+        nonlocal current
+        current += timedelta(seconds=seconds)
+
+    def capture(**kwargs):
+        calls.append(current)
+        if len(calls) == 1:
+            return {"status": "blocked", "blockers": [blocker]}, 2
+        return {"status": "machine_verified_candidate", "blockers": []}, 0
+
+    payload, code = capture_runner.run_scheduled_capture_with_retry(
+        publication_root=tmp_path, status_root=tmp_path / "status",
+        split_denominator_contract=True, now_provider=lambda: current,
+        sleep_fn=pause, capture_runner=capture,
+    )
+    assert code == 0 and len(calls) == 2
+    receipt = json.loads(Path(payload["natural_retry_receipt"]).read_bytes())
+    assert [row["exit_code"] for row in receipt["attempts"]] == [2, 0]
+    first = Path(receipt["attempts"][0]["path"])
+    assert json.loads(first.read_bytes())["blockers"] == [blocker]
+    assert receipt["attempts"][0]["sha256"] == capture_runner._sha256_bytes(first.read_bytes())
+
+
+@pytest.mark.parametrize(("minute", "blocker"), [
+    (19, "pit_preopen_capture_failed:FormalDailyInputProducerError:PIT source transport failed: error=TimeoutError"),
+    (3, "pit_preopen_capture_failed:FormalDailyInputProducerError:official PIT response final URL mismatch"),
+    (3, "pit_denominator_refresh_failed:ValueError:license hash mismatch"),
+])
+def test_natural_capture_never_retries_late_or_integrity_failure(tmp_path, minute, blocker):
+    current = datetime(2026, 12, 30, 8, minute, tzinfo=TAIPEI)
+    calls = []
+    def capture(**kwargs):
+        calls.append(current)
+        return {"status": "blocked", "blockers": [blocker]}, 2
+
+    payload, code = capture_runner.run_scheduled_capture_with_retry(
+        publication_root=tmp_path, status_root=tmp_path / "status",
+        split_denominator_contract=True, now_provider=lambda: current,
+        sleep_fn=lambda _: pytest.fail("unexpected retry"), capture_runner=capture,
+    )
+    assert code == 2 and len(calls) == 1
+    assert len(json.loads(Path(payload["natural_retry_receipt"]).read_bytes())["attempts"]) == 1
+
+
+def test_company_source_dns_failure_retries_same_endpoint(monkeypatch):
+    from socket import gaierror
+    from urllib.error import URLError
+
+    now = datetime(2026, 12, 30, 8, 0, tzinfo=TAIPEI)
+    calls = []
+    sleeps = []
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+    endpoint = OFFICIAL_COMPANY_SOURCE_DEFINITIONS["tpex"].endpoint
+    response = OfficialSourceResponse(body=b"[]", metadata={})
+
+    def fetch(url):
+        calls.append(url)
+        if len(calls) == 1:
+            raise URLError(gaierror(11001, "getaddrinfo failed"))
+        return response
+
+    monkeypatch.setattr(producer_module, "datetime", Clock)
+    monkeypatch.setattr(producer_module, "_fetch_official_source_once", fetch)
+    monkeypatch.setattr(producer_module, "sleep", sleeps.append)
+    assert producer_module._fetch_official_source(endpoint, cutoff=now.replace(minute=30)) is response
+    assert calls == [endpoint, endpoint] and sleeps == [5]

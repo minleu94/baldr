@@ -8,13 +8,14 @@ archive，不會用新的同日 HTTP response 取代盤前 evidence。
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import sys
+from time import sleep
 from typing import Any, Callable, Mapping, Sequence, TypedDict
 import uuid
 from zoneinfo import ZoneInfo
@@ -1568,6 +1569,83 @@ def run_capture(
         return payload, 2
 
 
+def _retryable_preopen_transport(payload: Mapping[str, object]) -> bool:
+    """Retry only an explicitly transient upstream transport failure."""
+    blockers = payload.get("blockers")
+    if not isinstance(blockers, list):
+        return False
+    for blocker in blockers:
+        message = str(blocker).lower()
+        company_transport = "pit source transport failed:" in message
+        denominator_transport = "pit_denominator_refresh_failed:" in message
+        if not (company_transport or denominator_transport):
+            continue
+        transient_http = any(
+            f"http_status={status};" in message or f"http error {status}" in message or f"http {status};" in message
+            for status in (429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526)
+        )
+        if transient_http or any(marker in message for marker in (
+            "timeouterror", "timed out", "connectionreseterror",
+            "connectionabortederror", "getaddrinfo failed", "gaierror", "10054",
+        )):
+            return True
+    return False
+
+
+def run_scheduled_capture_with_retry(
+    *,
+    publication_root: Path,
+    status_root: Path,
+    split_denominator_contract: bool,
+    now_provider: Callable[[], datetime] | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
+    capture_runner: Callable[..., tuple[dict[str, object], int]] | None = None,
+) -> tuple[dict[str, object], int]:
+    """Persist each natural attempt; retry only before the preopen budget closes."""
+    clock = now_provider or (lambda: datetime.now(timezone.utc))
+    pause = sleep_fn or sleep
+    runner = capture_runner or run_capture
+    started = clock().astimezone(TAIPEI)
+    date_key = started.date()
+    # Leave ten minutes for both official markets, denominator, taxonomy and
+    # original completion/custody validators. A late wakeup never extends 08:30.
+    last_retry_start = datetime.combine(date_key, time(8, 20), tzinfo=TAIPEI)
+    run_root = status_root / "natural_attempts" / date_key.isoformat() / uuid.uuid4().hex
+    run_root.mkdir(parents=True, exist_ok=False)
+    attempts = []
+    for index, delay in enumerate((0, 120, 240), start=1):
+        if delay:
+            current = clock().astimezone(TAIPEI)
+            if current.date() != date_key or current + timedelta(seconds=delay) >= last_retry_start:
+                break
+            pause(delay)
+            current = clock().astimezone(TAIPEI)
+            if current.date() != date_key or current >= last_retry_start:
+                break
+        payload, exit_code = runner(
+            publication_root=publication_root, status_root=status_root,
+            split_denominator_contract=split_denominator_contract,
+        )
+        attempt_path = run_root / f"attempt-{index}.json"
+        with attempt_path.open("x", encoding="utf-8") as stream:
+            json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True)
+        attempts.append({
+            "path": str(attempt_path), "sha256": _sha256_bytes(attempt_path.read_bytes()),
+            "status": payload.get("status"), "exit_code": exit_code,
+        })
+        if exit_code == 0 or not _retryable_preopen_transport(payload):
+            break
+    retry_receipt = {
+        "schema_version": "pit-preopen-natural-retry.v1",
+        "started_at": started.isoformat(), "completed_at": clock().isoformat(),
+        "last_retry_start": last_retry_start.isoformat(), "attempts": attempts,
+        "final_status": payload.get("status"), "exit_code": exit_code,
+    }
+    with (run_root / "terminal.json").open("x", encoding="utf-8") as stream:
+        json.dump(retry_receipt, stream, ensure_ascii=False, indent=2)
+    return {**payload, "natural_retry_receipt": str(run_root / "terminal.json")}, exit_code
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -1601,7 +1679,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "--source-config-proof-source requires --materialize-existing-split-config-proof"
             )
         status_root = _status_root(publication_root, args.status_root)
-        payload, exit_code = run_capture(
+        payload, exit_code = run_scheduled_capture_with_retry(
             publication_root=publication_root,
             status_root=status_root,
             split_denominator_contract=args.split_denominator_contract,

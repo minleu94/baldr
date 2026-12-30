@@ -24,6 +24,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 from time import sleep
+from socket import gaierror
 from urllib.error import HTTPError, URLError
 from typing import Any, Sequence, cast
 from urllib.parse import urlencode, urlparse
@@ -4793,10 +4794,9 @@ def _fetch_official_source(
 ) -> OfficialSourceResponse:
     day = datetime.now(TAIPEI).date()
     retry_cutoff = cutoff or datetime.combine(day, PIT_PREOPEN_CUTOFF, tzinfo=TAIPEI)
-    # 暫時性 gateway／origin 故障可在同一盤前窗口內有限補試。
-    # 成功仍須通過原本的 HTTP 200、URL、JSON 與來源完成時點驗證。
+    # 盤前有限補試暫時性故障；保留 HTTP 200、URL、JSON 與完成時點驗證。
     backoffs = (0, 5, 20, 60)
-    retryable_http = {500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526}
+    retryable_http = {429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526}
     for attempt, delay in enumerate(backoffs, start=1):
         if cutoff is not None or delay:
             now = datetime.now(TAIPEI)
@@ -4819,12 +4819,12 @@ def _fetch_official_source(
                 error.close()
             retryable = (
                 status in retryable_http if isinstance(error, HTTPError)
-                else isinstance(cause, (TimeoutError, ConnectionResetError, ConnectionAbortedError))
+                else isinstance(cause, (TimeoutError, gaierror, ConnectionResetError, ConnectionAbortedError))
             )
             if not retryable or attempt == len(backoffs):
                 raise FormalDailyInputProducerError(
                     f"PIT source transport failed: endpoint={url}; attempt={attempt}; "
-                    f"http_status={status}; error={type(error).__name__}"
+                    f"http_status={status}; error={type(error).__name__}; cause={type(cause).__name__}"
                 ) from error
     raise AssertionError("unreachable")
 

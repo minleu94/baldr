@@ -195,6 +195,10 @@
 
 ### 2026-12-28 Route B 具名核准與註冊準備
 
+**12/28 22:45 前置覆核：12/29 候選不具備註冊條件。** 08:00 company archive 成功，但獨立 denominator 仍因 TPEx official JSON timeout 缺件，同日 10:00 sidecar exit 2（缺 verified denominator），完整 split proof 不成立。Rule source 已建立、12/28 Rule history 為 machine_verified_candidate。22:00 Paper EOD exit 2，依賴收據 10 項阻擋，主要為 12/28 TPEx 日價 CSV 缺件、SQLite 行情 reconciliation partial 與 freshness degraded，未進成交 adapter。Paper terminal 與依賴原件 SHA 已核對。12/29 date-scoped runtime 已建立且 SHA-256 `83ca9e536338ddaed2a71f9e85bc220996aaf773d3cc127d45b4d18ff5afac87` 吻合。需先修正 denominator 逾時韌性並取得新開市日完整自然 split proof、兩市同日行情及 Paper/Rule 前置收據，再重排新日期具名核准。原 12/28 未註冊，12/29 不建立候選啟動，無環境或帳本變更。讀回 `output/tasks/gate7-engineering-convergence-20261221/route_b_predecessor_readback_20261228.json` SHA-256 `59b9232f4220fe617377da2437c6cd283429d13c4cfbfc5997c25fc008410d9b`。
+
+**12/28 台北 08:15 自然盤前回查：部分成功。** Windows 08:00 觸發、08:01:53 終態 exit 2。runtime 12/28 已驗證，兩市 company source 於 08:00:32 完整擷取 2,005 列，producer/consumer candidate readback 通過，archive 及五份實體雜湊吻合。原 525 未再出現在本次失敗原因中，成功收據未列 HTTP 補試歷程，不能證明是否使用過補試。TPEx official JSON（獨立 denominator）逾時，故完整 split proof、2314 排除與正式來源仍未驗收。Route B 未註冊，Gate 5 維持 inconclusive、alpha 0。讀回收據 `output/tasks/gate7-engineering-convergence-20261221/pit_1228_natural_readback.json` SHA-256 `771a936d24e8e80e2168ea47a7c2d15b3464757785b63230779603052b4a131c`。晚間查核照既定排程，不以後補擷取充當盤前原件。
+
 **12/25 台北盤前工程修復。** 追查 12/24 HTTP 525 發生在 company source archive 建立之前，`_fetch_official_source` 遇任何 HTTPError 都立即拋出，且收據未附 endpoint。原始失敗市場無法逐筆辨識。盤後診斷使用原 Python fetcher 對 TWSE 及 TPEx 同一官方端點各讀回 HTTP 200、1101 與 903 列，原 bytes SHA 和實際取得時點見 `qa_pit_525_live_diagnosis/main.log`。這批診斷不授盤前證據資格。
 
 - commit `8211f81b5` 增加暫時性 HTTP gateway 錯誤的有限補試（最多四次，等待 5／20／60 秒）及失敗 endpoint、attempt、HTTP status，保留原 HTTP 200、URL、內容、完成時點檢查。到達 08:30 截止時不新啟動請求或補試。76 passed、1 skipped、mypy 通過，收據 `output/tasks/gate7-engineering-convergence-20261221/qa_pit_525_retry/summary.json` SHA-256 `027c49d6c103fda95593d2ec2c97f102264a162ce072d786312d8ed459189c2a`。
